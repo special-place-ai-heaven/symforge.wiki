@@ -10,26 +10,26 @@ SymForge currently exposes 31 tools plus prompts and resources.
 
 | Tool | Purpose |
 |------|---------|
-| `health` | Index status, watcher state, token savings, adoption metrics |
-| `get_repo_map` | Repository overview with adjustable detail |
-| `explore` | Concept-driven exploration across symbols, files, and patterns |
+| `health` | Index status, file/symbol counts, watcher state, parse diagnostics |
+| `get_repo_map` | Structured overview of the entire repository with adjustable detail |
+| `explore` | Concept-driven exploration with stemmed matching and convention enrichment |
 
 ## Reading Code
 
 | Tool | Purpose |
 |------|---------|
-| `get_file_content` | Exact file reads, line ranges, around-match, around-symbol |
-| `get_file_context` | File outline, imports, consumers, references, git context |
-| `get_symbol` | Focused symbol retrieval by file and name |
-| `get_symbol_context` | Symbol body plus callers, callees, types, or expanded bundles |
+| `get_file_context` | File outline, imports, consumers, references, git context — call before reading a source file |
+| `get_file_content` | Exact file reads with line ranges or around a symbol — for docs, config, or literal source |
+| `get_symbol` | Full source of a function, struct, class, etc. by name (batch mode supported) |
+| `get_symbol_context` | Symbol body + callers + callees + type dependencies, or expanded bundles |
 
 ## Searching
 
 | Tool | Purpose |
 |------|---------|
-| `search_symbols` | Find symbols by name, kind, language, or path |
+| `search_symbols` | Find symbols by name, kind, language, or path prefix |
 | `search_text` | Full-text search with enclosing symbol context |
-| `search_files` | Ranked file discovery and path resolution |
+| `search_files` | Ranked file path discovery with co-change coupling |
 
 ## References and Dependencies
 
@@ -37,7 +37,8 @@ SymForge currently exposes 31 tools plus prompts and resources.
 |------|---------|
 | `find_references` | Call sites, imports, type usages, implementations |
 | `find_dependents` | File-level dependency graph |
-| `inspect_match` | Deep-dive on a text search hit |
+| `trace_symbol` | Multi-hop caller/callee chains for a symbol |
+| `inspect_match` | Deep-dive a search match with full symbol context |
 
 ## Git and Change Inspection
 
@@ -45,36 +46,36 @@ SymForge currently exposes 31 tools plus prompts and resources.
 |------|---------|
 | `what_changed` | Changed files by git ref, timestamp, or working tree |
 | `analyze_file_impact` | Reindex one file and report affected symbols and dependents |
-| `diff_symbols` | Symbol-level git diff |
+| `diff_symbols` | Symbol-level diff between git refs (AST-based for supported languages, regex fallback for others) |
 
 ## Validation
 
 | Tool | Purpose |
 |------|---------|
-| `validate_file_syntax` | Parse and validate TOML, JSON, YAML, and similar configs |
+| `validate_file_syntax` | Parse diagnostics with line/column location for both code files (tree-sitter) and config files (TOML, JSON, YAML, Env) |
 
 ## Editing
 
 | Tool | Purpose |
 |------|---------|
-| `replace_symbol_body` | Replace an entire symbol definition |
-| `edit_within_symbol` | Scoped find/replace inside one symbol |
-| `insert_symbol` | Insert before or after a named symbol |
-| `delete_symbol` | Delete a symbol and its attached doc comments |
-| `batch_edit` | Apply multiple symbol-addressed edits atomically |
-| `batch_rename` | Rename a symbol and update references |
-| `batch_insert` | Insert the same content at multiple symbol locations |
+| `edit_plan` | Analyze impact and suggest the correct edit tool sequence |
+| `replace_symbol_body` | Replace an entire symbol definition by name |
+| `edit_within_symbol` | Scoped find/replace inside one symbol's range |
+| `insert_symbol` | Insert code before or after a named symbol |
+| `delete_symbol` | Delete a symbol and its attached doc comments by name |
+| `batch_edit` | Apply multiple symbol-addressed edits atomically across files |
+| `batch_rename` | Rename a symbol and update all references project-wide |
+| `batch_insert` | Insert code before/after multiple symbols across files |
 
 ## Agent-oriented helpers
 
 | Tool | Purpose |
 |------|---------|
-| `ask` | Natural-language routing to the right SymForge tool |
-| `conventions` | Infer coding conventions from the indexed project |
-| `edit_plan` | Assess impact and suggest the correct edit sequence |
-| `context_inventory` | Show what code has already been loaded this session |
-| `investigation_suggest` | Suggest next investigation targets |
-| `index_folder` | Reindex a directory from scratch |
+| `ask` | Natural-language questions routed to the right SymForge tool internally |
+| `conventions` | Auto-detect project coding patterns |
+| `context_inventory` | See what symbols and files you've already fetched this session |
+| `investigation_suggest` | Find gaps in your loaded context |
+| `index_folder` | Full reindex of a directory |
 
 ## Practical defaults
 
@@ -83,10 +84,12 @@ SymForge currently exposes 31 tools plus prompts and resources.
 - Use `get_file_content` for docs and config where exact wording matters.
 - Use `edit_plan` before non-trivial edits.
 - Use `analyze_file_impact` after small edits and `index_folder` after large ones.
+- `edit_plan` accepts a bare symbol, a file path, or `path::symbol`.
+- `batch_edit` and `batch_insert` accept shorthand strings like `src/lib.rs::helper => delete`.
 
 > **Tip**
 >
-> The fastest mental model is: orient with `get_repo_map` or `explore`, narrow with `search_*`, inspect with `get_*`, then edit with the symbol-aware edit tools.
+> The fastest mental model is: orient with `get_repo_map` or `explore`, narrow with `search_*`, inspect with `get_*`, trace with `find_references` or `trace_symbol`, then edit with the symbol-aware edit tools.
 
 ## Edit behavior
 

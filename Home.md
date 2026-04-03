@@ -11,19 +11,25 @@ Use the README for:
 
 - what SymForge is
 - when to use it
-- installation
-- `symforge init`
-- the single post-install agent prompt
+- installation and `symforge init`
+- quick tool reference
 
 Use the wiki for:
 
+- agent setup prompt for post-install client configuration
 - deeper architecture and workflow explanation
-- full tool reference
+- full tool reference with edit behavior and prompts
 - benchmarks and token-savings methodology
 - supported languages and config formats
 - runtime and daemon behavior
+- platform-specific environment setup scripts
 
 ## Pages
+
+### Setup and configuration
+
+- [[Agent-Setup-Prompt]]
+- [[Environment-Setup-Scripts]]
 
 ### Product and architecture
 

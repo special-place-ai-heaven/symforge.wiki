@@ -5,6 +5,11 @@
 - [[Home|Wiki Home]]
 - [Repository README](https://github.com/special-place-administrator/symforge/blob/main/README.md)
 
+### Setup
+
+- [[Agent-Setup-Prompt]]
+- [[Environment-Setup-Scripts]]
+
 ### Product
 
 - [[Architecture-and-How-It-Works]]
