@@ -1,78 +1,128 @@
 # Architecture and How It Works
 
-SymForge is a code-native MCP server for semantic code inspection and structural editing.
+SymForge is a local-first MCP server for code intelligence. It serves an agent
+from a live repository index instead of making the agent assemble context by
+reading broad chunks of files.
 
 > **Use this page for**
 >
-> understanding what SymForge owns, how the index works, and where its boundary is relative to normal shell workflows.
+> understanding what SymForge owns, how the index works, and where the boundary
+> sits between SymForge, the shell, and the client.
 
-It is intended to own:
+## Runtime Diagram
 
-- source-code orientation
-- source-code search
-- symbol and dependency lookup
+```mermaid
+flowchart LR
+    Client["MCP client<br/>Codex, Claude, Gemini, Kilo, etc."] --> Server["symforge stdio MCP server"]
+
+    Server --> Startup["startup planner"]
+    Startup -->|local session| Local["in-process LiveIndex"]
+    Startup -->|shared sessions| Daemon["optional local daemon"]
+    Daemon --> Local
+
+    Workspace["workspace files"] --> Parser["tree-sitter parsers<br/>config extractors"]
+    Parser --> Local
+    Watcher["filesystem watcher"] --> Local
+    Git["git status, diffs, history"] --> Signals["frecency, co-change,<br/>temporal hotspots"]
+    Signals --> Local
+
+    Local --> Snapshot[".symforge/index.bin"]
+    Snapshot --> Local
+
+    Local --> Tools["MCP tools<br/>resources<br/>prompts"]
+    Tools --> Client
+
+    Tools --> Edits["structural edit engine"]
+    Edits --> Workspace
+    Edits --> Impact["analyze_file_impact"]
+    Impact --> Local
+
+    Tools --> Analytics["optional analytics queue"]
+    Analytics --> AnalyticsDb[".symforge/analytics.db"]
+```
+
+## What SymForge Owns
+
+SymForge should be the first stop for:
+
+- repository orientation
+- source-code file outlines
+- symbol lookup and symbol source reads
+- text search with enclosing symbol context
+- structural AST search
+- reference and dependent tracing
+- changed-file and symbol-diff inspection
+- syntax diagnostics for supported code/config files
+- edit planning and symbol-scoped source edits
 - post-edit reindexing and impact analysis
-- code-review inspection against indexed changes
 
-It is not intended to replace normal shell tools for:
+SymForge does not replace:
 
-- builds and tests
-- package managers
+- `cargo`, `npm`, test runners, or package managers
 - Docker and process control
-- filesystem and environment diagnostics
-- literal document reads where exact wording is the point
+- runtime debugging
+- OS diagnostics
+- literal document reads where exact prose is the target
 
-## Why it helps agents
+## Core Data Flow
 
-Without a code index, agents usually:
+1. Startup discovers the workspace unless auto-indexing is disabled.
+2. Files are admitted according to project boundaries, ignore rules, and noise
+   policy.
+3. Source files are parsed with tree-sitter language extractors.
+4. Config/document files use dedicated extractors where available.
+5. Symbols, references, file text, parse diagnostics, and metadata are published
+   into `LiveIndex`.
+6. Query tools read from the in-process index.
+7. The watcher and `analyze_file_impact` keep changed files fresh.
+8. Snapshots under `.symforge/index.bin` warm future startup.
 
-1. search for a file
-2. read a large chunk
-3. find an import or call
-4. read another file
-5. repeat until enough context is assembled
+## Main Code Areas
 
-With SymForge, the server resolves symbols, references, and related types first, so the agent gets a focused result instead of raw file sprawl.
+| Area | Role |
+|---|---|
+| `src/protocol/` | MCP protocol surface, tool handlers, prompts, resources, result metadata, formatting |
+| `src/live_index/` | In-memory file/symbol/reference store, queries, search, snapshots, rank signals |
+| `src/parsing/` | Tree-sitter integration, language extractors, config extractors, diagnostics |
+| `src/analytics/` | Local SQLite analytics store and bounded background writer |
+| `src/cli/` | `init`, `hook`, `trust`, and `analytics` command handling |
+| `src/daemon.rs` | Shared local daemon and session routing |
+| `src/sidecar/` | Local sidecar state, token stats, and HTTP handler surfaces |
+| `src/watcher/` | Filesystem watching and reconciliation |
+| `src/git.rs` | Git status, diffs, retry helpers, and temporal input |
+| `npm/` | JavaScript launcher, installer, and npm packaging tests |
 
-## Core model
+## Design Decisions
 
-SymForge maintains a live index of the project:
+- **Local-first index:** source spans depend on exact local bytes, so query
+  serving should stay in process whenever possible.
+- **Snapshots are acceleration, not authority:** `.symforge/index.bin` is used
+  for warm startup, but current files and reindexing remain the source of truth.
+- **Explicit recovery:** bad parses and stale state are surfaced in `health`.
+  Recovery paths are tools such as `validate_file_syntax`, `analyze_file_impact`,
+  and `index_folder`.
+- **Symbol-scoped edits:** edit tools resolve targets server-side, write
+  atomically, and reindex after successful changes.
+- **Capability evidence:** optional ranking and routing features report whether
+  they were applied, unavailable, disabled, stale, or falling back.
+- **No fake success:** result metadata distinguishes found, empty, ambiguous,
+  invalid, and failure states separately from the human-readable text.
 
-- source files are parsed with tree-sitter
-- config formats use native Rust parsers where available
-- symbols are extracted with byte ranges and line ranges
-- references and dependency edges are derived from the index
-- a file watcher keeps the index current
+## Typical Agent Workflow
 
-## Key design decisions
+1. `health` to confirm index/runtime state.
+2. `get_repo_map`, `explore`, or `ask` to orient.
+3. `search_symbols`, `search_text`, or `search_files` to narrow.
+4. `get_file_context`, `get_symbol`, or `get_symbol_context` to inspect.
+5. `edit_plan` before non-trivial edits.
+6. A structural edit tool for source changes.
+7. `analyze_file_impact` for touched files or `index_folder` after broad work.
 
-- Symbol-addressed operations
-  Edit and lookup tools work from symbol identity, not copied file text.
-- Persistent snapshots
-  Index state persists at `.symforge/index.bin` for faster restart.
-- Shared daemon mode
-  Multiple terminal sessions can share one local index.
-- Atomic structural edits
-  Edit tools resolve ranges server-side, write atomically, and reindex immediately.
-- Recovery-first behavior
-  Health, reindexing, and impact analysis are part of the intended workflow instead of an afterthought.
+## Boundary With The Shell
 
-## Typical workflow
+The simplest model:
 
-1. Start with `health`, `get_repo_map`, or `explore`
-2. Narrow with `search_symbols` or `search_text`
-3. Read focused code with `get_file_context`, `get_symbol`, or `get_symbol_context`
-4. Plan edits with `edit_plan`
-5. Edit with the symbol-aware edit tools
-6. Run `analyze_file_impact` or `index_folder`
-
-## Product boundary
-
-The simplest way to think about SymForge is:
-
-- let SymForge own semantic code understanding
-- let the shell own runtime and system work
-
-> **Warning**
->
-> SymForge is strongest when the agent does not already know where to look. It is not meant to replace builds, tests, package management, or general terminal automation.
+- SymForge answers "where is the code, what does it reference, and how do I edit
+  this symbol?"
+- The shell answers "does the project build, do tests pass, what process is
+  running, and what did the OS do?"

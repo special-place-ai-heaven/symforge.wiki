@@ -1,23 +1,32 @@
 # Environment Setup Scripts
 
-Platform-specific scripts for setting SymForge environment variables. See the [README](https://github.com/special-place-administrator/symforge/blob/main/README.md#environment-variables) for the variable reference table.
+Platform-specific snippets for setting SymForge environment variables. See the
+[README environment section](https://github.com/special-place-administrator/symforge/blob/main/README.md#environment)
+and [[Runtime-Model]] for the current variable reference.
 
 > **When to use these**
 >
-> These scripts establish a recommended baseline for normal SymForge behavior. They are useful if you want your shell or user profile to hold explicit SymForge defaults instead of relying on implicit defaults. Most users do not need to set any of these.
+> Most users do not need to set anything. Use these only when you want explicit
+> defaults in a shell profile, need to pin local-vs-daemon behavior, or want to
+> enable optional persistent stores.
 
-## PowerShell
+## Recommended Baseline
 
-Current terminal session only:
+The baseline keeps normal auto-indexing, default local bind hosts, session
+frecency, lazy co-change preparation, and no forced ranking diagnostics.
+
+### PowerShell
+
+Current terminal:
 
 ```powershell
 $env:SYMFORGE_HOME = "$HOME\.symforge"
 $env:SYMFORGE_AUTO_INDEX = "true"
-Remove-Item Env:SYMFORGE_HOOK_VERBOSE -ErrorAction SilentlyContinue
-$env:SYMFORGE_CB_THRESHOLD = "0.20"
 $env:SYMFORGE_RECONCILE_INTERVAL = "30"
 $env:SYMFORGE_SIDECAR_BIND = "127.0.0.1"
 $env:SYMFORGE_DAEMON_BIND = "127.0.0.1"
+Remove-Item Env:SYMFORGE_NO_DAEMON -ErrorAction SilentlyContinue
+Remove-Item Env:SYMFORGE_DEBUG_RANKING -ErrorAction SilentlyContinue
 ```
 
 Persist for the current Windows user:
@@ -25,27 +34,25 @@ Persist for the current Windows user:
 ```powershell
 [Environment]::SetEnvironmentVariable("SYMFORGE_HOME", "$HOME\.symforge", "User")
 [Environment]::SetEnvironmentVariable("SYMFORGE_AUTO_INDEX", "true", "User")
-[Environment]::SetEnvironmentVariable("SYMFORGE_HOOK_VERBOSE", $null, "User")
-[Environment]::SetEnvironmentVariable("SYMFORGE_CB_THRESHOLD", "0.20", "User")
 [Environment]::SetEnvironmentVariable("SYMFORGE_RECONCILE_INTERVAL", "30", "User")
 [Environment]::SetEnvironmentVariable("SYMFORGE_SIDECAR_BIND", "127.0.0.1", "User")
 [Environment]::SetEnvironmentVariable("SYMFORGE_DAEMON_BIND", "127.0.0.1", "User")
+[Environment]::SetEnvironmentVariable("SYMFORGE_NO_DAEMON", $null, "User")
+[Environment]::SetEnvironmentVariable("SYMFORGE_DEBUG_RANKING", $null, "User")
 ```
 
-These calls overwrite the same user-level variable names, so re-running them is already idempotent.
+### CMD
 
-## CMD
-
-Current terminal session only:
+Current terminal:
 
 ```bat
 set SYMFORGE_HOME=%USERPROFILE%\.symforge
 set SYMFORGE_AUTO_INDEX=true
-set SYMFORGE_HOOK_VERBOSE=
-set SYMFORGE_CB_THRESHOLD=0.20
 set SYMFORGE_RECONCILE_INTERVAL=30
 set SYMFORGE_SIDECAR_BIND=127.0.0.1
 set SYMFORGE_DAEMON_BIND=127.0.0.1
+set SYMFORGE_NO_DAEMON=
+set SYMFORGE_DEBUG_RANKING=
 ```
 
 Persist for the current Windows user:
@@ -53,44 +60,40 @@ Persist for the current Windows user:
 ```bat
 setx SYMFORGE_HOME "%USERPROFILE%\.symforge"
 setx SYMFORGE_AUTO_INDEX "true"
-setx SYMFORGE_HOOK_VERBOSE ""
-setx SYMFORGE_CB_THRESHOLD "0.20"
 setx SYMFORGE_RECONCILE_INTERVAL "30"
 setx SYMFORGE_SIDECAR_BIND "127.0.0.1"
 setx SYMFORGE_DAEMON_BIND "127.0.0.1"
 ```
 
-`setx` updates the same variable names instead of creating duplicates. Open a new terminal after running it.
+Open a new terminal after `setx`.
 
-## Linux (bash)
+### Linux Bash
 
-Current shell session only:
+Current shell:
 
 ```bash
 export SYMFORGE_HOME="$HOME/.symforge"
 export SYMFORGE_AUTO_INDEX=true
-unset SYMFORGE_HOOK_VERBOSE
-export SYMFORGE_CB_THRESHOLD=0.20
 export SYMFORGE_RECONCILE_INTERVAL=30
 export SYMFORGE_SIDECAR_BIND=127.0.0.1
 export SYMFORGE_DAEMON_BIND=127.0.0.1
+unset SYMFORGE_NO_DAEMON
+unset SYMFORGE_DEBUG_RANKING
 ```
 
-Persist for future shells:
+Persist in `~/.bashrc`:
 
 ```bash
-export SYMFORGE_RC_FILE="$HOME/.bashrc"
 python3 - <<'PY'
 from pathlib import Path
-import os, re
+import re
 
-path = Path(os.environ["SYMFORGE_RC_FILE"]).expanduser()
+path = Path.home() / ".bashrc"
 start = "# >>> SymForge env >>>"
 end = "# <<< SymForge env <<<"
 block = """# >>> SymForge env >>>
 export SYMFORGE_HOME="$HOME/.symforge"
 export SYMFORGE_AUTO_INDEX=true
-export SYMFORGE_CB_THRESHOLD=0.20
 export SYMFORGE_RECONCILE_INTERVAL=30
 export SYMFORGE_SIDECAR_BIND=127.0.0.1
 export SYMFORGE_DAEMON_BIND=127.0.0.1
@@ -106,42 +109,35 @@ else:
     text += block + "\n"
 path.write_text(text)
 PY
-unset SYMFORGE_RC_FILE
-
-source ~/.bashrc
 ```
 
-If you use `zsh`, put the same lines in `~/.zshrc` instead.
+### macOS Zsh
 
-## macOS (zsh)
-
-Current shell session only:
+Current shell:
 
 ```bash
 export SYMFORGE_HOME="$HOME/.symforge"
 export SYMFORGE_AUTO_INDEX=true
-unset SYMFORGE_HOOK_VERBOSE
-export SYMFORGE_CB_THRESHOLD=0.20
 export SYMFORGE_RECONCILE_INTERVAL=30
 export SYMFORGE_SIDECAR_BIND=127.0.0.1
 export SYMFORGE_DAEMON_BIND=127.0.0.1
+unset SYMFORGE_NO_DAEMON
+unset SYMFORGE_DEBUG_RANKING
 ```
 
-Persist for future shells:
+Persist in `~/.zshrc`:
 
 ```bash
-export SYMFORGE_RC_FILE="$HOME/.zshrc"
 python3 - <<'PY'
 from pathlib import Path
-import os, re
+import re
 
-path = Path(os.environ["SYMFORGE_RC_FILE"]).expanduser()
+path = Path.home() / ".zshrc"
 start = "# >>> SymForge env >>>"
 end = "# <<< SymForge env <<<"
 block = """# >>> SymForge env >>>
 export SYMFORGE_HOME="$HOME/.symforge"
 export SYMFORGE_AUTO_INDEX=true
-export SYMFORGE_CB_THRESHOLD=0.20
 export SYMFORGE_RECONCILE_INTERVAL=30
 export SYMFORGE_SIDECAR_BIND=127.0.0.1
 export SYMFORGE_DAEMON_BIND=127.0.0.1
@@ -157,9 +153,60 @@ else:
     text += block + "\n"
 path.write_text(text)
 PY
-unset SYMFORGE_RC_FILE
-
-source ~/.zshrc
 ```
 
-If you use `bash` on macOS, put the same lines in `~/.bash_profile` or `~/.bashrc`.
+## Optional Policies
+
+### Force local in-process mode
+
+```bash
+export SYMFORGE_NO_DAEMON=1
+```
+
+PowerShell:
+
+```powershell
+$env:SYMFORGE_NO_DAEMON = "1"
+```
+
+### Enable persistent frecency
+
+```bash
+export SYMFORGE_FRECENCY=1
+```
+
+### Warm co-change on startup
+
+```bash
+export SYMFORGE_COUPLING=1
+```
+
+Unset `SYMFORGE_COUPLING` for lazy prepare-on-request behavior.
+
+### Enable default ranking diagnostics
+
+```bash
+export SYMFORGE_DEBUG_RANKING=1
+```
+
+Most users should leave this unset and request `debug_ranking=true` per query.
+
+### Override local database paths
+
+```bash
+export SYMFORGE_ANALYTICS_DB_PATH="$HOME/.symforge/analytics.db"
+export SYMFORGE_FRECENCY_DB_PATH="$HOME/.symforge/frecency.db"
+export SYMFORGE_COUPLING_DB_PATH="$HOME/.symforge/coupling.db"
+```
+
+## Verify
+
+After changing environment values:
+
+```bash
+symforge --version
+symforge analytics status
+```
+
+Then call `health` from your MCP client and confirm the expected runtime,
+capability, and local-store state.

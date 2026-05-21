@@ -10,7 +10,7 @@
 - [[Agent-Setup-Prompt]]
 - [[Environment-Setup-Scripts]]
 
-### Product
+### Product and Runtime
 
 - [[Architecture-and-How-It-Works]]
 - [[Runtime-Model]]

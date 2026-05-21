@@ -2,51 +2,79 @@
 
 > **Use this page for**
 >
-> checking whether a source or config format is supported well enough for indexing, inspection, or structural editing.
+> checking whether a file type is supported for indexing, search, syntax
+> diagnostics, repository intelligence, or structural edits.
 
-## Source languages
+## Source Languages
 
 SymForge uses tree-sitter extractors for 19 source languages.
 
-| Tier | Languages |
-|------|-----------|
-| Quality Focus | Rust, Python, JavaScript, TypeScript, Go |
-| Broader | Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Dart, Perl, Elixir |
-| Frontend Assets | HTML, CSS, SCSS |
+| Group | Languages |
+|---|---|
+| Core coding paths | Rust, Python, JavaScript, TypeScript, Go |
+| Broader backend/system languages | Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Dart, Perl, Elixir |
+| Frontend assets | HTML, CSS, SCSS |
 
-## Notes
+Support depth is not identical across all languages. Start with read/search
+flows on unfamiliar file types before relying on structural edits.
 
-- Doc comments are attached to symbols where the grammar and extractor support them.
-- HTML templates are parsed with `tree-sitter-html`.
-- CSS extracts selectors, custom properties, `@media`, and `@keyframes`.
-- SCSS extends CSS support with SCSS-specific constructs such as variables, mixins, and functions.
+## Config And Document Formats
 
-## Config formats
-
-SymForge supports 5 config/document formats through native Rust parsers.
-
-| Format | Extensions | Symbols extracted |
-|--------|-----------|-------------------|
+| Format | Extensions | Indexed facts |
+|---|---|---|
 | JSON | `.json` | Nested key paths |
 | TOML | `.toml` | Tables, keys, arrays of tables |
-| YAML | `.yaml`, `.yml` | Nested key paths |
+| YAML | `.yaml`, `.yml` | Nested key paths and CI workflow facts where applicable |
 | Markdown | `.md` | Section-header hierarchy |
 | Env | `.env` | Variable names |
 
-## Editing support
+## GitHub Actions YAML
+
+GitHub Actions workflow files receive extra repository-intelligence facts through
+the YAML extractor. SymForge can surface:
+
+- workflow name
+- trigger keys
+- permissions
+- top-level env keys
+- job names
+- job `needs`
+- job `runs-on`
+- strategy matrix keys and values
+- step `name`
+- step `uses`
+- step `run`
+- step `working-directory`
+
+Normal, large, empty, comment-only, and malformed workflow fixtures are covered
+in the test corpus.
+
+## Syntax Diagnostics
+
+Use `validate_file_syntax` when a source or config file may be malformed. For
+code files, diagnostics come from tree-sitter. For supported config formats,
+diagnostics use the relevant parser when available.
+
+Malformed files should be isolated. A bad file may be degraded or excluded from
+symbol-level answers until it reindexes cleanly, but it should not poison the
+whole repository.
+
+## Editing Support
 
 Editing support is format-sensitive:
 
-- JSON, TOML, and YAML can participate in structural symbol edits
-- Markdown and Env are better suited to scoped text edits
-- HTML, CSS, and SCSS should be treated conservatively unless the target workflow is already validated on the project
+- source-code symbols are the primary structural-edit target;
+- JSON, TOML, and YAML can participate in structured config inspection and some
+  symbol-like edits;
+- Markdown and env files are usually better served by exact reads or scoped
+  text edits;
+- HTML, CSS, and SCSS should be treated conservatively unless the project has
+  validated the target workflow.
 
-## Practical guidance
+## Practical Guidance
 
-- Use `validate_file_syntax` for malformed config files.
-- Use `get_file_content` when exact literal content matters.
-- Use structural edit tools only where the format support is mature enough for the target file type.
-
-> **Note**
->
-> Support depth is not identical across all languages and formats. For unfamiliar file types, start with read/search flows before relying on structural edits.
+- Use `get_file_context` first for source files.
+- Use `get_file_content` when exact literal text matters.
+- Use `search_text(structural=true)` for AST-shaped source-code search.
+- Use `validate_file_syntax` before editing malformed config.
+- Use `analyze_file_impact` after changing indexed files.

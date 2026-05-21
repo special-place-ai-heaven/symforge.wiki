@@ -1,112 +1,147 @@
 # Tool Reference
 
-SymForge currently exposes 31 tools plus prompts and resources.
+SymForge exposes 31 MCP tools. They are grouped by the job an agent is trying
+to do.
 
 > **Use this page for**
 >
-> looking up the right tool family after SymForge is already installed and connected in your client.
+> picking the right tool after SymForge is installed and connected.
 
 ## Orientation
 
 | Tool | Purpose |
-|------|---------|
-| `health` | Index status, file/symbol counts, watcher state, parse diagnostics |
-| `get_repo_map` | Structured overview of the entire repository with adjustable detail |
-| `explore` | Concept-driven exploration with stemmed matching and convention enrichment |
+|---|---|
+| `health` | Full index, watcher, parse, runtime, sidecar, capability, git temporal, and routing status |
+| `health_compact` | Smaller health summary for tight context budgets |
+| `get_repo_map` | Bounded repository map with language/file/symbol summaries |
+| `explore` | Concept-driven exploration across symbols, files, and patterns |
+| `ask` | Natural-language codebase question routed to the right internal path |
+| `conventions` | Detect local coding, test, naming, and error-handling conventions |
+| `context_inventory` | Show what files/symbols have already been loaded this session |
+| `investigation_suggest` | Surface likely gaps in the current investigation |
 
-## Reading Code
-
-| Tool | Purpose |
-|------|---------|
-| `get_file_context` | File outline, imports, consumers, references, git context — call before reading a source file |
-| `get_file_content` | Exact file reads with line ranges or around a symbol — for docs, config, or literal source |
-| `get_symbol` | Full source of a function, struct, class, etc. by name (batch mode supported) |
-| `get_symbol_context` | Symbol body + callers + callees + type dependencies, or expanded bundles |
-
-## Searching
+## Reading
 
 | Tool | Purpose |
-|------|---------|
+|---|---|
+| `get_file_context` | Start here for source files: outline, imports, references, consumers, and git activity |
+| `get_file_content` | Exact raw content, line ranges, chunks, match excerpts, and symbol excerpts |
+| `get_symbol` | Full source of one or more symbols |
+| `get_symbol_context` | Symbol body plus callers, callees, type dependencies, and edit-prep context |
+| `inspect_match` | Deep-dive one search match in enclosing symbol context |
+
+## Search
+
+| Tool | Purpose |
+|---|---|
 | `search_symbols` | Find symbols by name, kind, language, or path prefix |
-| `search_text` | Full-text search with enclosing symbol context |
-| `search_files` | Ranked file path discovery with co-change coupling |
+| `search_text` | Search text with enclosing symbol context; supports literal, OR terms, regex, and structural AST patterns |
+| `search_files` | Find/rank paths, resolve exact or ambiguous paths, and optionally use frecency or co-change ranking |
 
-## References and Dependencies
+## Impact And Change Inspection
 
 | Tool | Purpose |
-|------|---------|
-| `find_references` | Call sites, imports, type usages, implementations |
+|---|---|
+| `find_references` | Call sites, imports, type usages, implementations, and qualified usages |
 | `find_dependents` | File-level dependency graph |
-| `trace_symbol` | Multi-hop caller/callee chains for a symbol |
-| `inspect_match` | Deep-dive a search match with full symbol context |
-
-## Git and Change Inspection
-
-| Tool | Purpose |
-|------|---------|
 | `what_changed` | Changed files by git ref, timestamp, or working tree |
-| `analyze_file_impact` | Reindex one file and report affected symbols and dependents |
-| `diff_symbols` | Symbol-level diff between git refs (AST-based for supported languages, regex fallback for others) |
-
-## Validation
-
-| Tool | Purpose |
-|------|---------|
-| `validate_file_syntax` | Parse diagnostics with line/column location for both code files (tree-sitter) and config files (TOML, JSON, YAML, Env) |
+| `diff_symbols` | Symbol-level diff between git refs |
+| `analyze_file_impact` | Reindex one file and report changed symbols and affected dependents |
+| `validate_file_syntax` | Syntax diagnostics with line/column locations for supported code/config files |
 
 ## Editing
 
 | Tool | Purpose |
-|------|---------|
-| `edit_plan` | Analyze impact and suggest the correct edit tool sequence |
-| `replace_symbol_body` | Replace an entire symbol definition by name |
-| `edit_within_symbol` | Scoped find/replace inside one symbol's range |
+|---|---|
+| `edit_plan` | Inspect impact and recommend an edit sequence |
+| `replace_symbol_body` | Replace an entire symbol body by name |
+| `edit_within_symbol` | Scoped find/replace inside one symbol |
 | `insert_symbol` | Insert code before or after a named symbol |
-| `delete_symbol` | Delete a symbol and its attached doc comments by name |
-| `batch_edit` | Apply multiple symbol-addressed edits atomically across files |
-| `batch_rename` | Rename a symbol and update all references project-wide |
-| `batch_insert` | Insert code before/after multiple symbols across files |
+| `delete_symbol` | Delete a symbol and attached docs |
+| `batch_edit` | Apply multiple symbol-scoped edits atomically |
+| `batch_insert` | Insert before or after multiple symbols |
+| `batch_rename` | Rename a symbol and update references project-wide |
 
-## Agent-oriented helpers
+## Indexing
 
 | Tool | Purpose |
-|------|---------|
-| `ask` | Natural-language questions routed to the right SymForge tool internally |
-| `conventions` | Auto-detect project coding patterns |
-| `context_inventory` | See what symbols and files you've already fetched this session |
-| `investigation_suggest` | Find gaps in your loaded context |
-| `index_folder` | Full reindex of a directory |
+|---|---|
+| `index_folder` | Reindex a repository from scratch |
 
-## Practical defaults
+## Deprecated Compatibility
 
-- Use `get_file_context` before reading source files.
-- Use `search_symbols` or `search_text` before broad raw file scanning.
-- Use `get_file_content` for docs and config where exact wording matters.
-- Use `edit_plan` before non-trivial edits.
-- Use `analyze_file_impact` after small edits and `index_folder` after large ones.
-- `edit_plan` accepts a bare symbol, a file path, or `path::symbol`.
-- `batch_edit` and `batch_insert` accept shorthand strings like `src/lib.rs::helper => delete`.
+`trace_symbol` remains only as a daemon compatibility alias for older clients.
+Generated client allow-lists should not grant it. Use:
 
-> **Tip**
->
-> The fastest mental model is: orient with `get_repo_map` or `explore`, narrow with `search_*`, inspect with `get_*`, trace with `find_references` or `trace_symbol`, then edit with the symbol-aware edit tools.
+- `get_symbol_context` for multi-hop symbol context;
+- `find_references` for callers, imports, type usages, and implementations.
 
-## Edit behavior
+## Result Status Metadata
 
-SymForge edit tools are intended to replace raw text-copy editing for source code.
+Core tool responses include machine-readable status metadata where the MCP
+transport can carry it. This lets agents distinguish:
 
-Important behaviors:
+- found
+- not found
+- ambiguous
+- invalid request
+- empty result
+- internal failure
+
+The human-readable text remains, but agents should prefer the stable status
+metadata when deciding whether a step succeeded.
+
+## Ranking Options
+
+`search_files` ranks path matches by default.
+
+Frecency:
+
+```json
+{
+  "query": "cache",
+  "rank_by": "frecency"
+}
+```
+
+Co-change:
+
+```json
+{
+  "query": "routes",
+  "rank_by": "path+cochange",
+  "anchor_path": "src/auth/routes.rs"
+}
+```
+
+Use `debug_ranking=true` when you need an explanation of the ordering.
+
+## Structural Search
+
+`search_text` can use AST patterns when `structural=true`.
+
+```text
+search_text(query="fn $NAME($$$) { $$$ }", structural=true, language="Rust")
+```
+
+`$NAME` captures one AST node. `$$$` captures zero or more nodes.
+
+## Edit Behavior
+
+SymForge edit tools are intended to replace raw text-copy editing for source
+code. Important behaviors:
 
 - symbol-addressed range resolution
-- doc-comment-aware edit ranges
-- automatic indentation
+- doc-comment-aware ranges
+- automatic indentation where supported
 - atomic writes
-- immediate reindexing
-- stale-callsite warnings on signature changes where applicable
+- immediate reindexing after successful edits
+- result-status metadata and per-operation batch statuses
+- optional explicit `working_directory` routing into sibling git worktrees
 
 ## Prompts
 
-SymForge also exposes prompts for higher-level workflows:
+SymForge also exposes MCP prompts for higher-level workflows:
 
 - `symforge-review`
 - `symforge-architecture`
@@ -115,7 +150,8 @@ SymForge also exposes prompts for higher-level workflows:
 - `symforge-refactor`
 - `symforge-debug`
 
-These prompts return procedural workflows that tell the agent which SymForge tools to call next.
+These prompts return procedure-oriented instructions and resource links that tell
+the agent which SymForge tools to call next.
 
 ## Resources
 
@@ -128,7 +164,16 @@ Static resources:
 
 Resource templates:
 
-- `symforge://file/context?...`
+- `symforge://file/context?path={path}&max_tokens={max_tokens}`
 - `symforge://file/content?...`
-- `symforge://symbol/detail?...`
-- `symforge://symbol/context?...`
+- `symforge://symbol/detail?path={path}&name={name}&kind={kind}`
+- `symforge://symbol/context?name={name}&file={file}`
+
+## Practical Defaults
+
+- Use `get_file_context` before reading source files.
+- Use `search_symbols`, `search_text`, or `search_files` before broad raw scans.
+- Use `get_file_content` for exact docs/config prose.
+- Use `edit_plan` before non-trivial edits.
+- Use `analyze_file_impact` after targeted edits.
+- Use `index_folder` after broad multi-file work or root changes.

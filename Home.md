@@ -1,28 +1,52 @@
 # SymForge Wiki
 
-This wiki holds the detailed reference material that no longer belongs in the action-first `README.md`.
+This wiki is the long-form reference for SymForge. The repository README is the
+fast product entry point. The wiki explains how the runtime, tools, supported
+inputs, and setup flows work after SymForge is installed.
 
 > **Start here**
 >
-> Use the repository `README.md` for installation, `symforge init`, and the one-shot post-install agent prompt.
-> Use this wiki for deeper reference material after SymForge is already installed and running.
+> Use the repository README for install, first-run setup, and the public product
+> overview. Use this wiki when you need operational details, exact tool behavior,
+> or deeper architecture.
 
-Use the README for:
+## Current Snapshot
+
+- Rust-native local-first MCP server for AI coding agents.
+- 31 MCP tools plus prompts and resources for orientation, reading, search,
+  impact tracing, validation, indexing, and structural edits.
+- 19 source languages parsed through tree-sitter.
+- Config and document indexing for JSON, TOML, YAML, dotenv/env, Markdown, and
+  GitHub Actions workflow YAML facts.
+- In-process `LiveIndex` is the primary read path; optional daemon mode shares
+  state across local sessions.
+- Local state lives under `.symforge/`, including snapshots, optional ranking
+  stores, sidecar metadata, and optional analytics.
+- npm distribution downloads prebuilt binaries for Windows x64, Linux x64,
+  macOS arm64, and macOS x64.
+
+## Use The README For
 
 - what SymForge is
-- when to use it
-- installation and `symforge init`
-- quick tool reference
+- installing through npm
+- `symforge init`
+- CLI command overview
+- current public product shape
+- build and release commands
 
-Use the wiki for:
+Repository README:
 
-- agent setup prompt for post-install client configuration
-- deeper architecture and workflow explanation
-- full tool reference with edit behavior and prompts
-- benchmarks and token-savings methodology
-- supported languages and config formats
-- runtime and daemon behavior
-- platform-specific environment setup scripts
+- [README.md](https://github.com/special-place-administrator/symforge/blob/main/README.md)
+
+## Use The Wiki For
+
+- setup prompt for agents and client rules
+- architecture and data-flow details
+- complete tool-family reference
+- runtime, daemon, sidecar, snapshot, and local-state behavior
+- supported languages and repository-intelligence formats
+- environment variables and platform-specific setup snippets
+- benchmark methodology and token-savings tradeoffs
 
 ## Pages
 
@@ -45,6 +69,8 @@ Use the wiki for:
 
 - [[Benchmarks-and-Token-Savings]]
 
-> **Note**
+> **Rule of thumb**
 >
-> The wiki is organized as reference material. If you are trying to get SymForge working in a client, the README is still the fastest path.
+> Let SymForge own semantic code understanding and structural source edits. Let
+> the shell own builds, tests, package managers, containers, and runtime process
+> work.
