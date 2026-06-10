@@ -1,7 +1,7 @@
 # Environment Setup Scripts
 
 Platform-specific snippets for setting SymForge environment variables. See the
-[README environment section](https://github.com/special-place-administrator/symforge/blob/main/README.md#environment)
+[README environment section](https://github.com/special-place-ai-heaven/symforge/blob/main/README.md#environment)
 and [[Runtime-Model]] for the current variable reference.
 
 > **When to use these**

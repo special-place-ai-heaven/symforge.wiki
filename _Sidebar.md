@@ -3,7 +3,7 @@
 ### Start
 
 - [[Home|Wiki Home]]
-- [Repository README](https://github.com/special-place-administrator/symforge/blob/main/README.md)
+- [Repository README](https://github.com/special-place-ai-heaven/symforge/blob/main/README.md)
 
 ### Setup
 

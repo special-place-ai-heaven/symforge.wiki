@@ -108,6 +108,45 @@ SymForge does not replace:
 - **No fake success:** result metadata distinguishes found, empty, ambiguous,
   invalid, and failure states separately from the human-readable text.
 
+## Trust Envelopes
+
+Query responses open with a machine-readable header so the agent knows how much
+to believe the result instead of guessing:
+
+- **Match type** — exact, constrained, or heuristic.
+- **Source authority** — current index, disk-refreshed, or worktree target
+  (rebased) for routed edits.
+- **Parse state** — parsed, partial, or degraded for the files involved.
+- **Completeness** — full, budget-limited, or truncated by a result cap, always
+  with the actual numbers (for example "output is ~707 tokens; budget is 600").
+- **Scope** — what was searched and which noise classes (vendor, generated,
+  tests, personal tooling) were filtered.
+- **Evidence anchors** — `file:line` references the agent can jump to.
+
+Truncation is never silent: every bounded response says it was bounded and by
+how much. `ask` extends the same idea to routing — it reports route confidence
+(`exact` vs `inferred`), its rationale, and a suggested next step, and it
+downgrades its own confidence on compound questions rather than returning a
+confident false negative.
+
+## Expected-Partial Parse Quarantine
+
+Some valid code trips upstream tree-sitter grammar limitations (for example,
+TypeScript `import('rxjs').Subscription[]`, or Angular `@if (a > b)` control
+flow inside `.html` templates). SymForge separates these *expected* partials
+from genuine repo defects in `health` — but only after a proof, never a
+heuristic:
+
+1. Neutralize **only** the suspected construct, token-preservingly (a space
+   replaces the offending characters, so adjacent tokens can never fuse).
+2. Re-parse the **whole** file.
+3. Excuse the file **iff** the re-parse is completely clean.
+
+A genuinely broken file that merely contains the known construct stays
+classified as an unexpected partial, so real defects cannot hide behind grammar
+limitations. Verdicts are memoized by content hash, so repeated `health` calls
+and render paths do not re-pay the parse cost.
+
 ## Typical Agent Workflow
 
 1. `health` to confirm index/runtime state.

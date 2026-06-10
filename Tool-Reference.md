@@ -1,6 +1,6 @@
 # Tool Reference
 
-SymForge exposes 31 MCP tools. They are grouped by the job an agent is trying
+SymForge exposes 32 MCP tools. They are grouped by the job an agent is trying
 to do.
 
 > **Use this page for**
@@ -15,7 +15,7 @@ to do.
 | `health_compact` | Smaller health summary for tight context budgets |
 | `get_repo_map` | Bounded repository map with language/file/symbol summaries |
 | `explore` | Concept-driven exploration across symbols, files, and patterns |
-| `ask` | Natural-language codebase question routed to the right internal path |
+| `ask` | Natural-language codebase question routed to the right internal path, with route confidence and rationale; tool-recommendation questions return a workflow-grouped tool catalog |
 | `conventions` | Detect local coding, test, naming, and error-handling conventions |
 | `context_inventory` | Show what files/symbols have already been loaded this session |
 | `investigation_suggest` | Surface likely gaps in the current investigation |
@@ -62,11 +62,12 @@ to do.
 | `batch_insert` | Insert before or after multiple symbols |
 | `batch_rename` | Rename a symbol and update references project-wide |
 
-## Indexing
+## Indexing And Checkpointing
 
 | Tool | Purpose |
 |---|---|
-| `index_folder` | Reindex a repository from scratch |
+| `index_folder` | Reindex a repository from scratch, with optional `idempotency_key` for safe retries |
+| `checkpoint_now` | Atomically write the in-memory index to `.symforge/index.bin`, optionally verifying after write; in daemon-proxy mode the checkpoint runs against the daemon's authoritative index, and a degraded local fallback discloses itself in the receipt |
 
 ## Deprecated Compatibility
 
@@ -134,10 +135,29 @@ code. Important behaviors:
 - symbol-addressed range resolution
 - doc-comment-aware ranges
 - automatic indentation where supported
-- atomic writes
-- immediate reindexing after successful edits
+- tee snapshots: the pre-write file is preserved under `.symforge/tee/` before
+  every edit lands
+- atomic writes, then reindexing from the persisted on-disk bytes (never the
+  in-memory buffer)
+- optional `idempotency_key`: same key + same canonical request replays the
+  stored result; same key + different request is a deterministic conflict
 - result-status metadata and per-operation batch statuses
-- optional explicit `working_directory` routing into sibling git worktrees
+- optional explicit `working_directory` routing into sibling git worktrees;
+  routed responses self-describe with `wrote_to`, `indexed_path`, and
+  `rerouted`
+
+### Worktree routing details
+
+- Routed single-symbol edits compound correctly: when the worktree target has
+  diverged from the indexed copy (for example, after an earlier routed edit),
+  the edit base is re-read and re-parsed from the target bytes, and the
+  envelope reports `Source authority: worktree target (rebased)`.
+- Routed writes never overwrite the index entry for the indexed copy — the
+  index keeps describing the indexed root truthfully.
+- Routed batch tools (`batch_edit`, `batch_insert`, `batch_rename`) fail
+  closed with an actionable error when the worktree target has diverged,
+  because their splices are resolved against the index snapshot; use the
+  single-symbol tools for sequential routed edits to the same file.
 
 ## Prompts
 
@@ -161,6 +181,7 @@ Static resources:
 - `symforge://repo/outline`
 - `symforge://repo/map`
 - `symforge://repo/changes/uncommitted`
+- `symforge://tools/catalog` — workflow-grouped index of SymForge's tools
 
 Resource templates:
 

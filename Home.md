@@ -13,8 +13,10 @@ inputs, and setup flows work after SymForge is installed.
 ## Current Snapshot
 
 - Rust-native local-first MCP server for AI coding agents.
-- 31 MCP tools plus prompts and resources for orientation, reading, search,
-  impact tracing, validation, indexing, and structural edits.
+- 32 MCP tools plus prompts and resources for orientation, reading, search,
+  impact tracing, validation, indexing, checkpointing, and structural edits.
+- Trust envelopes on query responses: match type, source authority, parse
+  state, completeness, scope, and `file:line` evidence anchors.
 - 19 source languages parsed through tree-sitter.
 - Config and document indexing for JSON, TOML, YAML, dotenv/env, Markdown, and
   GitHub Actions workflow YAML facts.
@@ -36,7 +38,7 @@ inputs, and setup flows work after SymForge is installed.
 
 Repository README:
 
-- [README.md](https://github.com/special-place-administrator/symforge/blob/main/README.md)
+- [README.md](https://github.com/special-place-ai-heaven/symforge/blob/main/README.md)
 
 ## Use The Wiki For
 
