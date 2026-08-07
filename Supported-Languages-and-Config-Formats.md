@@ -1,32 +1,61 @@
 # Supported Languages and Config Formats
 
+**Verified against SymForge 10.0.0 on 2026-08-07.**
+
 > **Use this page for**
 >
 > checking whether a file type is supported for indexing, search, syntax
 > diagnostics, repository intelligence, or structural edits.
 
-## Source Languages
+SymForge registers **25 grammars** in total: 19 source languages plus six
+document and config formats. `symforge::embed::engine_info()` returns the full
+list at runtime, and the count is pinned by the embed contract test.
 
-SymForge uses tree-sitter extractors for 19 source languages.
+## Source languages
 
-| Group | Languages |
-|---|---|
-| Core coding paths | Rust, Python, JavaScript, TypeScript, Go |
-| Broader backend/system languages | Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Dart, Perl, Elixir |
-| Frontend assets | HTML, CSS, SCSS |
+Tree-sitter extractors for 19 source languages.
 
-Support depth is not identical across all languages. Start with read/search
+| Group | Languages | Extensions |
+|---|---|---|
+| Core coding paths | Rust, Python, JavaScript, TypeScript, Go | `.rs` `.py` `.js` `.jsx` `.ts` `.tsx` `.go` |
+| Broader backend and system languages | Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Dart, Perl, Elixir | `.java` `.c` `.h` `.cpp` `.cxx` `.cc` `.hpp` `.hxx` `.hh` `.cs` `.rb` `.php` `.swift` `.kt` `.kts` `.dart` `.pl` `.pm` `.ex` `.exs` |
+| Frontend assets | HTML, CSS, SCSS | `.html` `.css` `.scss` |
+
+Support depth is not identical across all languages. Start with read and search
 flows on unfamiliar file types before relying on structural edits.
 
-## Config And Document Formats
+Grammar choices are evidence-driven and the falsification record is kept. Dart,
+for example, uses the spec-native
+[nielsenko `tree-sitter-dart`](https://crates.io/crates/tree-sitter-dart) grammar
+after corpus measurement over 2,800+ real Flutter files; the selection
+methodology is in
+[`docs/dart-parser-investigation.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/dart-parser-investigation.md).
+
+## Config and document formats
 
 | Format | Extensions | Indexed facts |
 |---|---|---|
 | JSON | `.json` | Nested key paths |
 | TOML | `.toml` | Tables, keys, arrays of tables |
 | YAML | `.yaml`, `.yml` | Nested key paths and CI workflow facts where applicable |
-| Markdown | `.md` | Section-header hierarchy |
-| Env | `.env` | Variable names |
+| Markdown | `.md`, `.mdx` | Section-header hierarchy |
+| Text | `.txt` `.text` `.rst` `.adoc` `.asciidoc` `.org` `.ini` `.conf` `.properties` `.xml` `.json5` | Prose and structured text, primarily for the repository-knowledge lane |
+| Env | `.env`, `.env.*` | Variable names only — values are never indexed or disclosed |
+
+Extensionless narrative entry points and dotfile configuration are classified
+from the whole path, not the extension alone, so cold discovery, watcher updates,
+reconciliation, and impact analysis all give one deterministic answer.
+
+## Two lanes, one index
+
+Recognized files can target the **code** lane, the **repository-knowledge** lane,
+or both. Prose indexed for knowledge does not appear in code symbol or reference
+results, and knowledge queries never bump frecency. Dependency lockfiles are
+deliberately demoted to metadata-only, because a single `package-lock.json` can
+mint thousands of junk key symbols and dominate symbol counts.
+
+Secret-bearing content fails closed to metadata-only under a versioned detector
+and is withheld from every response, snapshot, and log — including `.env` values.
 
 ## GitHub Actions YAML
 

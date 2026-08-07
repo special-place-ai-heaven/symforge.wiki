@@ -191,13 +191,22 @@ export SYMFORGE_DEBUG_RANKING=1
 
 Most users should leave this unset and request `debug_ranking=true` per query.
 
-### Override local database paths
+### Cap the indexing thread pool
 
 ```bash
-export SYMFORGE_ANALYTICS_DB_PATH="$HOME/.symforge/analytics.db"
-export SYMFORGE_FRECENCY_DB_PATH="$HOME/.symforge/frecency.db"
-export SYMFORGE_COUPLING_DB_PATH="$HOME/.symforge/coupling.db"
+export SYMFORGE_INDEXING_THREADS=4
 ```
+
+For tight-RAM hosts and PID-1 embedders. Invalid or zero values fall back to the
+rayon default with a logged warning.
+
+> **Removed on 2026-08-07**
+>
+> This page previously showed `SYMFORGE_ANALYTICS_DB_PATH`,
+> `SYMFORGE_FRECENCY_DB_PATH`, and `SYMFORGE_COUPLING_DB_PATH` as local database
+> path overrides. **No such variables are read by the source.** Setting them does
+> nothing. Store locations follow the resolved project state placement; see
+> [[Runtime-Model]] for the authoritative variable list.
 
 ## Verify
 

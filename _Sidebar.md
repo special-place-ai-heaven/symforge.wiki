@@ -20,6 +20,10 @@
 - [[Tool-Reference]]
 - [[Supported-Languages-and-Config-Formats]]
 
+### Integrating
+
+- [[Embedding-the-Engine]]
+
 ### Benchmarks
 
 - [[Benchmarks-and-Token-Savings]]

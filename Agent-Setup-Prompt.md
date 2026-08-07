@@ -14,8 +14,8 @@ Copy and paste the entire block below into your AI agent:
 SymForge is already installed on this machine. Your job is to detect which supported AI clients are actually installed on this computer or in this workspace, configure SymForge for the ones you find, and update only the relevant instruction files. Do not assume every client is installed. Do not split this into multiple partial tasks. Complete the whole setup flow for every detected client.
 
 Work in this order:
-1. Detect installed clients and existing config files before editing anything.
-2. Prefer running `symforge init` for any client that supports it.
+1. Detect installed clients and existing config files before editing anything. `symforge init --scan` reports per-client attach status without writing anything — start there.
+2. Prefer running `symforge init` for any client that supports it. Native targets are: `claude`, `claude-desktop`, `codex`, `gemini`, `grok`, `cursor`, `kilo-code`, and `all`.
 3. Repair or add the SymForge MCP entry in that client's MCP config only if needed.
 4. Update the corresponding global or workspace instruction file so the agent treats SymForge as the primary code navigation and structural editing layer.
 5. Validate the edited config, reload the client if needed, and confirm that SymForge is connected or ready.
@@ -34,6 +34,7 @@ Detect and update whichever of these are actually present:
 - Claude Code: `~/.claude.json`, `~/.claude/settings.json`, `~/.claude/CLAUDE.md`
 - Codex: `~/.codex/config.toml`, `~/.codex/AGENTS.md`
 - Gemini CLI: `~/.gemini/settings.json`, `~/.gemini/GEMINI.md`
+- Cursor: `~/.cursor/mcp.json` — `symforge init --client cursor` writes it with a per-server `cwd` and `SYMFORGE_WORKSPACE_ROOT`, because Cursor launches MCP servers from a fixed cwd
 - Native VS Code MCP: workspace or user `mcp.json` and the nearest project instruction file such as `AGENTS.md`
 - Cline: its MCP JSON settings file plus its rules file such as `~/Documents/Cline/Rules/mandatory.md`
 - Kilo Code: `.kilocode/mcp.json` and `.kilocode/rules/symforge.md`
@@ -49,7 +50,8 @@ Client-specific setup notes:
 
 Add or merge a SymForge rule block with this behavior:
 - When SymForge is available, prefer it over built-in file, search, and edit tools for source code work.
-- Use SymForge first for: `search_symbols`, `search_text`, `get_file_context`, `get_repo_map`, `get_symbol`, `get_symbol_context`, `find_references`, `find_dependents`, `inspect_match`, `what_changed`, `diff_symbols`, `explore`, `ask`, `conventions`, `edit_plan`, `context_inventory`, `investigation_suggest`.
+- Use SymForge first for: `search_symbols`, `search_text`, `get_file_context`, `get_repo_map`, `get_symbol`, `get_symbol_context`, `find_references`, `find_dependents`, `inspect_match`, `what_changed`, `diff_symbols`, `detect_impact`, `explore`, `ask`, `conventions`, `edit_plan`, `context_inventory`, `investigation_suggest`.
+- Use `search_knowledge` to recover a past decision, rule, or spec from repository prose instead of re-reading docs; `review_knowledge` for authority and hygiene dossiers. These read documents, never code symbols.
 - Prefer SymForge edit tools: `replace_symbol_body`, `edit_within_symbol`, `insert_symbol`, `delete_symbol`, `batch_edit`, `batch_rename`, `batch_insert`.
 - Do not default to built-in tools such as `read_file`, `search_files`, `list_files`, `write_to_file`, `replace_in_file`, grep, or broad raw file reads for normal source-code work.
 - Raw reads are still acceptable for non-code files where exact wording matters, such as docs and config files.
