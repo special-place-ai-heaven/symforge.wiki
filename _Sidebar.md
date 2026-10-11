@@ -7,6 +7,7 @@
 
 ### Setup
 
+- [[Install-and-Client-Setup]]
 - [[Agent-Setup-Prompt]]
 - [[Environment-Setup-Scripts]]
 
@@ -27,3 +28,7 @@
 ### Benchmarks
 
 - [[Benchmarks-and-Token-Savings]]
+
+### Contributing
+
+- [[Development]]

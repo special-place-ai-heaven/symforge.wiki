@@ -1,109 +1,141 @@
 # Supported Languages and Config Formats
 
-**Verified against SymForge 10.0.0 on 2026-08-07.**
-
 > **Use this page for**
 >
-> checking whether a file type is supported for indexing, search, syntax
-> diagnostics, repository intelligence, or structural edits.
+> checking whether a file type is indexed, what SymForge extracts from it, and
+> how safely it can be edited.
 
-SymForge registers **25 grammars** in total: 19 source languages plus six
-document and config formats. `symforge::embed::engine_info()` returns the full
-list at runtime, and the count is pinned by the embed contract test.
+SymForge parses **19 languages with tree-sitter grammars** and reads **6 text and
+config formats with native parsers**: **25 grammars** in total, one `LanguageId`
+variant each (`src/domain/index.rs`; counts as of 11.7.0).
+`symforge::embed::engine_info()` returns the same list at runtime as compile-time
+constants. See [[Embedding-the-Engine]].
 
-## Source languages
+## Language table
 
-Tree-sitter extractors for 19 source languages.
+Source languages (tree-sitter, in `LanguageId` declaration order):
 
-| Group | Languages | Extensions |
-|---|---|---|
-| Core coding paths | Rust, Python, JavaScript, TypeScript, Go | `.rs` `.py` `.js` `.jsx` `.ts` `.tsx` `.go` |
-| Broader backend and system languages | Java, C, C++, C#, Ruby, PHP, Swift, Kotlin, Dart, Perl, Elixir | `.java` `.c` `.h` `.cpp` `.cxx` `.cc` `.hpp` `.hxx` `.hh` `.cs` `.rb` `.php` `.swift` `.kt` `.kts` `.dart` `.pl` `.pm` `.ex` `.exs` |
-| Frontend assets | HTML, CSS, SCSS | `.html` `.css` `.scss` |
+| Language | Extensions | Parser crate | Symbols extracted | References extracted |
+|---|---|---|---|---|
+| Rust | `.rs` | `tree-sitter-rust` | fn, method (fn inside `impl`), struct, enum, trait, impl, mod, const, static, type alias, macro definitions, names declared by module-level macro invocations | calls, imports, type usage, `impl Trait for`, macro use, `const`/`static` value reads |
+| Python | `.py` | `tree-sitter-python` | classes, functions | calls, imports (including relative), type usage, implements |
+| JavaScript | `.js` `.jsx` | `tree-sitter-javascript` | functions, classes, methods, fields, top-level `const`/variables | calls, imports |
+| TypeScript | `.ts` `.tsx` | `tree-sitter-typescript` (TypeScript grammar for `.ts`, TSX grammar for `.tsx`) | functions, classes (including abstract), methods, interfaces, type aliases, enums, namespaces/modules, fields, `const`/variables | calls, imports, type usage, implements |
+| Go | `.go` | `tree-sitter-go` | functions, methods, structs, interfaces, other types, `const`, `var` | calls, imports, type usage |
+| Java | `.java` | `tree-sitter-java` | classes (including records), interfaces (including annotation types), enums, methods, constructors, fields | calls, imports, type usage, implements |
+| C | `.c` `.h` | `tree-sitter-c` | functions, structs, enums, enumerators, typedefs | calls, imports, type usage |
+| C++ | `.cpp` `.cxx` `.cc` `.hpp` `.hxx` `.hh` | `tree-sitter-cpp` | functions, classes, structs, enums, enumerators, typedefs, namespaces | calls, imports, type usage, implements |
+| C# | `.cs` | `tree-sitter-c-sharp` | classes, structs, interfaces, enums, methods, constructors, local functions, namespaces, properties | calls, imports, type usage, implements |
+| Ruby | `.rb` | `tree-sitter-ruby` | classes, modules, methods, singleton methods | calls, imports, type usage, implements |
+| PHP | `.php` | `tree-sitter-php` | classes, interfaces, traits, enums, functions, methods | calls, type usage, implements |
+| Swift | `.swift` | `tree-sitter-swift` | functions, classes, structs, enums, protocols, extensions | calls, imports, type usage, implements |
+| Kotlin | `.kt` `.kts` | `tree-sitter-kotlin-sg` | functions, classes, interfaces, enums, objects | calls, imports, type usage |
+| Dart | `.dart` | `tree-sitter-dart` (nielsenko) | classes (including mixins, extensions, extension types), enums, methods, constructors, functions, getters, setters | calls, imports, type usage |
+| Perl | `.pl` `.pm` | `ts-parser-perl` | subs, packages and classes | calls, imports |
+| Elixir | `.ex` `.exs` | `tree-sitter-elixir` | `def`/`defp`/`defmacro`/`defmacrop`, `defmodule` | calls, imports |
+| HTML | `.html` | `tree-sitter-html` | top-level and custom elements, `ng-template`, template references (`#name`), Angular `@if`/`@for`/`@switch`/`@defer` blocks and `@let` | none |
+| CSS | `.css` | `tree-sitter-css` | rule sets, custom properties, `@media`, `@keyframes`, `@import`, other at-rules | none |
+| SCSS | `.scss` | `tree-sitter-scss` (vendored in `vendor/tree-sitter-scss`) | rule sets, variables, mixins, functions, `@media`, `@keyframes` | none |
 
-Support depth is not identical across all languages. Start with read and search
-flows on unfamiliar file types before relying on structural edits.
+Text and config formats (native parsers, no tree-sitter):
 
-Grammar choices are evidence-driven and the falsification record is kept. Dart,
-for example, uses the spec-native
-[nielsenko `tree-sitter-dart`](https://crates.io/crates/tree-sitter-dart) grammar
-after corpus measurement over 2,800+ real Flutter files; the selection
+| Format | Extensions and names | Parser | Symbols extracted |
+|---|---|---|---|
+| JSON | `.json` | `serde_json` | nested key paths. Tolerates the JSONC dialect: comments, trailing commas, and a leading BOM are blanked without moving any byte offset |
+| TOML | `.toml` | `toml_edit` | tables, keys, arrays of tables; falls back to a line scan for files `toml_edit` rejects |
+| YAML | `.yaml` `.yml` | `serde_yaml_ng` | nested key paths, plus GitHub Actions facts (below) |
+| Markdown | `.md` `.mdx` | built-in scanner | section-header hierarchy; fenced code blocks are not read as headings |
+| Text | `.txt` `.text` `.rst` `.adoc` `.asciidoc` `.org` `.ini` `.conf` `.properties` `.xml` `.json5`; extensionless `README`, `CHANGELOG`, `LICENSE`, `NOTICE`, `AGENTS`, `CLAUDE`, `CONTRIBUTING`, `SECURITY`, `GOVERNANCE`, `.gitignore`, `.gitattributes`, `.editorconfig` | UTF-8 decoder | none; exact safe text for the repository-knowledge lane. A file that is not valid text is reported as `undecodable text encoding` (`SkipReason::UnsupportedTextEncoding`) |
+| Env (dotenv) | `.env`, `.env.*`, `*.env` | built-in scanner | variable names (the key before `=`) |
+
+Notes on the table:
+
+- Config depth is bounded: key paths stop at depth 6 and arrays contribute at
+  most 20 items.
+- Classification uses the whole path, not just the extension, so cold discovery,
+  watcher updates, reconciliation, and impact analysis agree on every file
+  (`LanguageId::from_path`).
+- `.h` maps to C by extension, but the grammar is chosen from the file content at
+  parse time, because headers in cross-platform repositories routinely hold C++
+  or Objective-C. The reported language can be C++.
+- `.tsx` and `.jsx` need a JSX-aware grammar, which `.ts` must not use; the
+  grammar is selected from the extension.
+- Language support depth is not identical. The table lists what each extractor
+  emits; read and search flows are the safe starting point on an unfamiliar
+  file type.
+
+## Grammar choices
+
+Grammar choices are evidence-driven and the falsification record is kept. Dart
+uses the spec-native [nielsenko `tree-sitter-dart`](https://crates.io/crates/tree-sitter-dart)
+grammar, selected after corpus measurement over 2,800+ real Flutter files. The
 methodology is in
 [`docs/dart-parser-investigation.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/dart-parser-investigation.md).
+The forward direction (tree-sitter stays the universal Tier-0 index, with LSP and
+SCIP as optional depth backends) is in
+[`docs/semantic-tier-roadmap.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/semantic-tier-roadmap.md).
 
-## Config and document formats
+## GitHub Actions workflow facts
 
-| Format | Extensions | Indexed facts |
+When a YAML file is a GitHub Actions workflow, the YAML extractor adds
+`ci.workflow.*` fact symbols. Detection reads the file content, not its path.
+Values are truncated to 160 characters.
+
+- workflow `name`
+- trigger keys (`on`)
+- `permissions`
+- top-level `env` keys
+- job names, `needs`, `runs-on`
+- `strategy.matrix` keys and values
+- step `name`, `uses`, `run`, `working-directory`
+
+## Content admission
+
+A recognized extension does not guarantee symbol extraction. One admission gate
+decides what may be read, parsed, or disclosed:
+
+- Dependency lockfiles (`package-lock.json`, `Cargo.lock`, `yarn.lock`,
+  `pnpm-lock.yaml`, and the rest of the fixed list in `LOCKFILE_BASENAMES`) are
+  demoted to metadata-only; a single `package-lock.json` can otherwise mint
+  thousands of junk key symbols.
+- Files above 1 MiB are metadata-only for data and markup formats; the
+  threshold is 4 MiB for programming languages.
+- Files with no supported grammar are admitted metadata-only with the reason
+  `UnsupportedLanguage`; the path stays searchable.
+- Secret-bearing content fails closed to metadata-only under a versioned
+  detector and is withheld from responses. Dotenv files are subject to it like
+  any other file.
+
+Opt-in policies, both off by default: `SYMFORGE_EXCLUDE_UNTRACKED` and
+`SYMFORGE_INDEX_GENERATED_OUTPUT`. See [[Environment-Setup-Scripts]].
+
+## Syntax diagnostics
+
+`validate_file_syntax` reports parser diagnostics with locations. Source files
+use tree-sitter; config formats use their native parser. A malformed config file
+is reported `Failed` or `PartialParse` for that file alone and does not stop the
+rest of the repository from indexing.
+
+## Editing support
+
+Each format carries an edit capability, enforced before any write:
+
+| Capability | Formats | Effect |
 |---|---|---|
-| JSON | `.json` | Nested key paths |
-| TOML | `.toml` | Tables, keys, arrays of tables |
-| YAML | `.yaml`, `.yml` | Nested key paths and CI workflow facts where applicable |
-| Markdown | `.md`, `.mdx` | Section-header hierarchy |
-| Text | `.txt` `.text` `.rst` `.adoc` `.asciidoc` `.org` `.ini` `.conf` `.properties` `.xml` `.json5` | Prose and structured text, primarily for the repository-knowledge lane |
-| Env | `.env`, `.env.*` | Variable names only — values are never indexed or disclosed |
+| Structural edit safe | all 16 tree-sitter source languages except HTML, CSS, SCSS; TOML; Env | symbol-level replace, insert, delete, and scoped edits |
+| Text edit safe | JSON, YAML, Markdown, HTML, CSS, SCSS | `edit_within_symbol` only; `replace_symbol_body` is refused with a pointer to the right tool |
+| No symbols | Text | nothing symbol-addressable; use a plain text edit |
 
-Extensionless narrative entry points and dotfile configuration are classified
-from the whole path, not the extension alone, so cold discovery, watcher updates,
-reconciliation, and impact analysis all give one deterministic answer.
+Unknown symbols, ambiguous selectors, and unsupported targets fail closed with
+an error that names the problem.
 
-## Two lanes, one index
+## Practical guidance
 
-Recognized files can target the **code** lane, the **repository-knowledge** lane,
-or both. Prose indexed for knowledge does not appear in code symbol or reference
-results, and knowledge queries never bump frecency. Dependency lockfiles are
-deliberately demoted to metadata-only, because a single `package-lock.json` can
-mint thousands of junk key symbols and dominate symbol counts.
+- `get_file_context` first for source files; `get_file_content` when exact
+  literal text matters.
+- `search_text(structural=true)` for AST-shaped source search (tree-sitter
+  languages only).
+- `validate_file_syntax` before editing a config file that looks malformed.
+- `analyze_file_impact` after editing an indexed file.
 
-Secret-bearing content fails closed to metadata-only under a versioned detector
-and is withheld from every response, snapshot, and log — including `.env` values.
-
-## GitHub Actions YAML
-
-GitHub Actions workflow files receive extra repository-intelligence facts through
-the YAML extractor. SymForge can surface:
-
-- workflow name
-- trigger keys
-- permissions
-- top-level env keys
-- job names
-- job `needs`
-- job `runs-on`
-- strategy matrix keys and values
-- step `name`
-- step `uses`
-- step `run`
-- step `working-directory`
-
-Normal, large, empty, comment-only, and malformed workflow fixtures are covered
-in the test corpus.
-
-## Syntax Diagnostics
-
-Use `validate_file_syntax` when a source or config file may be malformed. For
-code files, diagnostics come from tree-sitter. For supported config formats,
-diagnostics use the relevant parser when available.
-
-Malformed files should be isolated. A bad file may be degraded or excluded from
-symbol-level answers until it reindexes cleanly, but it should not poison the
-whole repository.
-
-## Editing Support
-
-Editing support is format-sensitive:
-
-- source-code symbols are the primary structural-edit target;
-- JSON, TOML, and YAML can participate in structured config inspection and some
-  symbol-like edits;
-- Markdown and env files are usually better served by exact reads or scoped
-  text edits;
-- HTML, CSS, and SCSS should be treated conservatively unless the project has
-  validated the target workflow.
-
-## Practical Guidance
-
-- Use `get_file_context` first for source files.
-- Use `get_file_content` when exact literal text matters.
-- Use `search_text(structural=true)` for AST-shaped source-code search.
-- Use `validate_file_syntax` before editing malformed config.
-- Use `analyze_file_impact` after changing indexed files.
+Related: [[Tool-Reference]], [[Architecture-and-How-It-Works]].

@@ -1,149 +1,503 @@
 # Tool Reference
 
-**Verified against SymForge 10.0.0 on 2026-08-07.**
+Parameters, output shapes, and a worked call for every SymForge MCP tool, plus the resources, resource templates, and prompts that ship beside them.
 
-SymForge advertises **39 MCP tools** on its default full surface. Forty are
-registered; the fortieth is the compact-surface `symforge` facade, which the full
-profile filters out of `tools/list` because `symforge_retrieve` is its
-full-surface equivalent. A client reporting 39 tools is correct — do not treat it
-as a bug.
-
-Tools are grouped by the job an agent is trying to do.
+**Written against the schemas of the SymForge 11.7.0 binary** (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`); descriptions are paraphrased and examples curated. Counts are as of 11.7.0.
 
 > **Use this page for**
 >
-> picking the right tool after SymForge is installed and connected.
+> the exact parameters and output of a tool you already know you want. To pick a tool, start from [The tool surface](#the-tool-surface).
 
-## Orientation
+## Reading this page
 
-| Tool | Purpose |
+**Parameters.** `name`* is required. Types are JSON types (`integer`, `boolean`, `string`, `array`). A default appears only where the schema or its description states one. Every optional parameter may be omitted or `null`.
+
+**Examples** are the `arguments` object of a `tools/call`. Placeholders are in `<angle brackets>`.
+
+**Parameters shared by many tools** are listed here once and not repeated per tool unless the tool treats them specially:
+
+| Parameter | Meaning |
 |---|---|
-| `health` | Full index, watcher, parse, admission, runtime identity, sidecar, capability, git-temporal, knowledge, and routing status |
-| `health_compact` | Essential index, identity, watcher, admission, and token-savings fields only — for tight context budgets |
-| `status` | Trust-envelope and index-health summary with honest economics; also resets STEL calibration on request |
-| `get_repo_map` | Bounded repository map with language, file, and symbol summaries |
-| `explore` | Concept-driven exploration across symbols, files, and patterns when you have a topic but not a name. `depth=2` adds signatures and callers; `depth=3` adds implementations and type-dependency chains |
-| `ask` | Natural-language question routed to the right tool, returning the result plus the route taken, its confidence, and the rationale |
-| `conventions` | Detect local coding, test, naming, and error-handling conventions |
-| `context_inventory` | What symbols and files have been fetched this session, with token counts |
-| `investigation_suggest` | Referenced-but-not-loaded symbols — the gaps in the current investigation |
+| `project` | Open-project ID or unique name. Omit for the active project. Local and embedded servers refuse a non-matching selector. Never a path |
+| `projects` | `search_symbols`, `search_text`, `search_files`, `find_references`, `search_knowledge`, `review_knowledge`: an array of project IDs/aliases, or `["*"]` for every open project. Exclusive with `project`; an empty array is rejected. Daemon only |
+| `estimate` | `true` returns a token-cost estimate instead of content. Present on the read, search, and trace tools |
+| `max_tokens` | Response token budget. Output truncates at a line boundary; budget-limited output discloses actual versus requested tokens |
+| `force_refresh` | `get_file_context`, `get_file_content`, `get_symbol`: bypass the session cache. A repeat read on the same connection can return a cache notice carrying a `symforge_retrieve` hash instead of the bytes |
+| `dry_run` | Edit tools: validate and preview, write nothing |
+| `idempotency_key` | Edit tools, `index_folder`, `secret_remediate`: same key plus same request replays the stored result; same key plus a different request is a deterministic conflict. Dry runs do not reserve a key |
+| `working_directory` | The seven structural edit tools (`replace_symbol_body`, `edit_within_symbol`, `insert_symbol`, `delete_symbol`, `batch_edit`, `batch_insert`, `batch_rename`): absolute path of a sibling git worktree to write into. See [Worktree routing](#worktree-routing) |
+| `symbol_line`, `kind` | Disambiguate when several symbols share a name |
 
-## Reading
+### The trust envelope
 
-| Tool | Purpose |
+Read, search, and trace answers open with a header stating how far to trust them:
+
+```text
+Trust: constrained (literal) | current index | parsed | full for indexed scope
+Scope: repo-wide; tests filter active; generated filter active; vendor filter active
+Evidence: line anchors `src/auth.rs:2`, `src/auth.rs:7`, `src/lib.rs:4`
+```
+
+Match type (`exact`, `constrained`, `heuristic`), source authority, parse state, completeness, the scope searched, and `file:line` anchors. Some tools print the longer form (`Match type:`, `Source authority:`, `Parse state:`, `Completeness:`, `Scope:`, `Evidence:`) on separate lines. When SymForge cannot answer exhaustively it says so; read the `Completeness` field before concluding that something does not exist.
+
+### Result metadata
+
+Every response also carries MCP `_meta`:
+
+- `symforge/project_evidence`: `canonical_root`, `project_id`, `project_name`, `generation`, `index_state`, `index_files`, `index_symbols`, `load_source`. It lets a client verify which project and index generation answered.
+- `symforge/result_status` (tools that report it): `contract_version`, `outcome_class`, and for edits a `status` such as `dry_run_success`. `outcome_class` is one of `found`, `not_found`, `ambiguous`, `invalid_request`, `empty_result`, `internal_failure`. Prefer it to parsing the text when deciding whether a step succeeded.
+- `symforge/withheld`: present when content admission withheld a file; it carries the finding IDs that `secret_remediate` takes.
+
+## The tool surface
+
+SymForge advertises **40 tools** over MCP `tools/list` as of 11.7.0. Forty-one are registered; the forty-first is the compact-surface `symforge` facade, which the full profile filters out because `symforge_retrieve` is its full-surface equivalent. A client reporting 40 is correct.
+
+| Group | Tools |
 |---|---|
-| `get_file_context` | Start here for source files: outline, imports, references, consumers, git activity, and knowledge backlinks |
-| `get_file_content` | Exact raw content — full file, line ranges, chunks, match excerpts, or symbol excerpts |
-| `get_symbol` | Full source of one or more symbols (batch mode supported) |
-| `get_symbol_context` | Symbol body plus callers, callees, type dependencies, and edit-prep bundles |
-| `inspect_match` | Deep-dive one search match in enclosing symbol context |
+| **Orient** | `health` · `health_compact` · `status` · `get_repo_map` · `explore` · `ask` · `conventions` · `context_inventory` · `investigation_suggest` |
+| **Read** | `get_file_context` · `get_file_content` · `get_symbol` · `get_symbol_context` · `inspect_match` |
+| **Search** | `search_symbols` · `search_text` · `search_files` · `symforge_retrieve` |
+| **Knowledge** | `search_knowledge` · `review_knowledge` · `curate_knowledge` |
+| **Trace impact** | `find_references` · `find_dependents` · `what_changed` · `diff_symbols` · `analyze_file_impact` · `detect_impact` · `validate_file_syntax` |
+| **Edit** | `edit_plan` · `replace_symbol_body` · `edit_within_symbol` · `insert_symbol` · `delete_symbol` · `batch_edit` · `batch_insert` · `batch_rename` · `symforge_edit` · `secret_remediate` |
+| **Index** | `index_folder` · `checkpoint_now` |
 
-Read tools accept `max_tokens` budgets and `estimate=true` for a cost preview
-before you spend it. Budget-limited output always discloses the actual versus
-requested token count.
+## Orient
+
+**Output shape.** Plain text. `health` and `health_compact` print `Key: value` lines (index status and counts, watcher, admission tiers, runtime identity, sidecar, git-temporal, capabilities, knowledge, curation). `status` prints a `stel status` block (surface, version, wired layers, project root, index readiness). `get_repo_map` prints index counts, a per-directory table, a completeness line, and a repository-knowledge section. These tools do not carry the per-answer trust header; `get_repo_map` states its own completeness (the map is ranked and truncated, so absence from it is not absence from the repo).
+
+### `health`
+
+Full index diagnostic: counts, watcher, parse, admission, runtime identity, sidecar, capabilities, knowledge, and a paged quarantine list. Parameters: `quarantine_limit` (integer, default 10, capped at 1000), `quarantine_offset` (integer, default 0).
+
+```json
+{ "quarantine_limit": 25 }
+```
+
+### `health_compact`
+
+The essential index, identity, watcher, admission, and token-savings fields only, for tight context budgets. No parameters.
+
+```json
+{}
+```
+
+### `status`
+
+Trust-envelope and index-health summary. Parameters: `detail` (`compact` | `full` | `projects`; `projects` lists every open project with identity, root, counts, index state, and the home marker), `reset_calibration` (boolean; clears tuned economics constants and estimator samples only, never rebuilds the index).
+
+```json
+{ "detail": "projects" }
+```
+
+### `get_repo_map`
+
+Orient in an unfamiliar repository. Parameters: `detail` (`compact` default, about 500 tokens; `full` for every-file outlines; `tree` for a browsable tree with per-file stats), `depth` (integer, tree only, default 2, max 5), `path` (tree subtree, default root), `max_files` (full only, default 200).
+
+```json
+{ "detail": "tree", "path": "src", "depth": 2 }
+```
+
+### `explore`
+
+Concept-driven exploration when you have a topic but not a name. Parameters: `query`*, `depth` (1 default: symbol names, text patterns, files; 2 adds signatures and one hop of dependents; 3 adds call chains and type-dependency edges), `limit` (per category, default 10), `language`, `path_prefix`, `include_noise`, `include_vendor`, `include_personal_tooling` (all default false).
+
+```json
+{ "query": "error handling", "depth": 2, "path_prefix": "src/" }
+```
+
+### `ask`
+
+A natural-language question routed internally; the answer names the tool it chose, so call that tool directly next time. Parameters: `query`*.
+
+```json
+{ "query": "who calls check_token" }
+```
+
+### `conventions`
+
+Detect the repository's coding conventions (errors, naming, tests, imports, layout) before writing new code. No parameters.
+
+```json
+{}
+```
+
+### `context_inventory`
+
+What symbols and files this session has already fetched, with token counts, to avoid re-fetching. No parameters.
+
+```json
+{}
+```
+
+### `investigation_suggest`
+
+Symbols and files referenced in the session but not yet loaded: the gaps in the current investigation. Parameters: `focus` (string filter).
+
+```json
+{ "focus": "authentication" }
+```
+
+## Read
+
+**Output shape.** The trust envelope, then content. `get_file_context` returns the outline (`fn check_token L2-4`), the sections you asked for, and a knowledge-evidence block. `get_symbol` returns the source and a footer such as `[fn, lines 2-4, 129 bytes]`. `get_symbol_context` returns the body, then `Callers (n)`, `Callees (n)`, `Type usages (n)`, and the file-level dependency graph. `get_file_content` returns raw bytes.
+
+### `get_file_context`
+
+Start here for any source file: outline, imports, consumers, references, git activity, and knowledge backlinks, before a raw read. Parameters: `path`*, `sections` (array of `outline`, `imports`, `consumers`, `references`, `git`, `knowledge`; omit or empty for all), `include_tests` (boolean, default false), `max_tokens`.
+
+```json
+{ "path": "src/auth.rs", "sections": ["outline", "consumers"] }
+```
+
+### `get_file_content`
+
+Exact raw content, for docs, config, and whitespace. Select with one of: `start_line` / `end_line` (1-indexed, inclusive), `around_line` or `around_match` with `context_lines` (and `match_occurrence`), `around_symbol` (with `symbol_line`), or `chunk_index` with `max_lines`. `mode` (`lines` | `symbol` | `match` | `chunk`) makes the selection explicit and rejects cross-mode flags. `offset` (0-based count of lines to skip; `start_line = offset + 1`) and `limit` (number of lines; `end_line = offset + limit`) are Read-tool-style aliases and cannot be combined with the other selectors. `show_line_numbers` and `header` (booleans) shape the output. Parameters: `path`*.
+
+```json
+{ "path": "docs/design.md", "around_match": "Decision", "context_lines": 5 }
+```
+
+### `get_symbol`
+
+Full source and docs of one symbol, or several in one call. Parameters: `name` and `path` (`path` optional: a name alone resolves by exact index search), `kind`, `symbol_line`, `targets` (array of `{path, name, kind, symbol_line}` or `{path, start_byte, end_byte}`; batch mode, ignores `name` / `path`), `max_tokens` (about 1,000 when unset).
+
+```json
+{ "path": "src/auth.rs", "name": "check_token" }
+```
+
+### `get_symbol_context`
+
+A symbol's callers, callees, and type usages. Parameters: `name`*, `path` (required with `bundle` or `sections`), `bundle` (boolean; adds the full definitions of every referenced custom type, recursively, for edit preparation), `sections` (array of `dependents`, `siblings`, `implementations`, `git`, `knowledge`; switches to trace mode; an empty array selects all), `verbosity` (`summary` | `signature` | `compact` | `full` default), `file`, `include_tests`, `max_tokens` (bundle budget).
+
+```json
+{ "name": "check_token", "path": "src/auth.rs", "bundle": true }
+```
+
+### `inspect_match`
+
+Deep-dive one search hit: enclosing symbol, parent, siblings. Parameters: `path`*, `line`* (1-based), `context` (lines, default 3), `sibling_limit` (default 10; `0` hides siblings).
+
+```json
+{ "path": "src/lib.rs", "line": 4, "context": 3 }
+```
 
 ## Search
 
-| Tool | Purpose |
+**Output shape.** The trust envelope, then a count line (`3 matches in 2 files`), then results: `search_text` groups by file or enclosing symbol (`fn check_token (lines 2-4): 1 match`); `search_symbols` lists ranked `kind name (path) [score]` rows in tiers; `search_files` lists ranked paths with scores. A footer may carry a 12-hex CCR hash when output was compressed; redeem it with `symforge_retrieve`.
+
+### `search_symbols`
+
+Find functions and types by name. Omit `query` and pass `kind` or `path_prefix` to browse. Parameters: `query` (case-insensitive substring), `kind` (`fn`, `class`, `interface`, ...), `language`, `path_prefix`, `limit` (default 50, capped at 100), `include_tests`, `include_generated`, `include_vendor`, `include_personal_tooling` (all default false).
+
+```json
+{ "query": "check", "kind": "fn", "path_prefix": "src/" }
+```
+
+### `search_text`
+
+Code-scoped text search with enclosing-symbol context. Tests and `#[cfg(test)]` modules are excluded unless `include_tests=true` (a hint reports how many were suppressed). Parameters: `query`, `terms` (array, OR semantics), `regex` (regex defaults to case-sensitive), `structural` (ast-grep pattern; see [Structural search](#structural-search)), `case_sensitive`, `whole_word` (literal only), `group_by` (`file` default, `symbol`, `usage`, `names`), `follow_refs` and `follow_refs_limit` (default 3; callers of each enclosing symbol), `ranked`, `context`, `glob`, `exclude_glob`, `path_prefix`, `language`, `limit` (default 50), `max_per_file` (default 5), plus the `include_*` switches.
+
+```json
+{ "query": "check_token", "group_by": "symbol", "follow_refs": true }
+```
+
+### `search_files`
+
+Locate files by path or filename, ranked. Parameters: `query`, `resolve` (boolean; resolve an ambiguous name to one exact path), `rank_by` (`frecency` or `path+cochange`; see [Ranking](#ranking)), `anchor_path` (co-change pivot), `current_file` (boost local results), `path_prefix`, `limit` (default 20, capped at 50), `debug_ranking`, `include_vendor`, `include_personal_tooling`. `changed_with` is deprecated; use `rank_by="path+cochange"` with `anchor_path`.
+
+```json
+{ "query": "routes", "rank_by": "path+cochange", "anchor_path": "src/auth/routes.rs" }
+```
+
+### `symforge_retrieve`
+
+Redeem a 12-hex CCR footer hash from a `search_text` or `search_symbols` result to restore truncated output. Not a search. Parameters: `hash`*.
+
+```json
+{ "hash": "981a4ebe11f9" }
+```
+
+## Knowledge
+
+Repository prose (docs, specs, plans, ADRs, runbooks, agent instructions, safe configs) is a query scope **separate from code**. These tools never surface prose in symbol or reference results and are read-only, except `curate_knowledge` in apply mode, which writes only the repo-owned `.symforge-knowledge.toml` policy ledger. It never edits, moves, or deletes a document.
+
+`source_scope` (`search_knowledge`, `review_knowledge`) selects `current` (default), `worktrees`, `local_refs`, or `all`, composed from one captured source set.
+
+**Output shape.** `search_knowledge` opens with `Trust: exact repository knowledge evidence | publication=... | content=... | source=current | coverage=complete`, then `Source:` and `Derived:` provenance lines, then numbered hits with heading path, quoted text, `content_hash`, `line_range`, and an `authority:` line (lifecycle, domain, code, voice, coverage). `review_knowledge` returns a `review_hash` and dossiers. `curate_knowledge` returns a preview of the ledger mutation, or the apply receipt.
+
+### `search_knowledge`
+
+Search the admitted knowledge corpus with provenance and explicit coverage. Parameters: `query`*, `authority_scope` (`default` | `current` | `intent` | `history` | `all`), `source_scope`, `path_prefix`, `limit`, `max_tokens`.
+
+```json
+{ "query": "bearer tokens", "authority_scope": "current", "path_prefix": "docs/" }
+```
+
+### `review_knowledge`
+
+Read-only authority-and-hygiene audit. Parameters: `mode`* (`summary` aggregate, `document` one exact document, `remediation` ranked proposals), `path` (required by `document`), `path_prefix`, `source_scope`, `limit` (complete dossiers; default ten, server-bounded), `max_tokens`.
+
+```json
+{ "mode": "summary", "path_prefix": "docs/" }
+```
+
+### `curate_knowledge`
+
+Preview or apply approved policy mutations for exactly one worktree. Parameters (all five guards required): `project`*, `actions`* (array of `{action_id, mutation}`; a mutation is an `upsert` of a complete entry or a `remove` with `expected_target`, each guarded by the target's `path` and `content_hash`), `if_manifest_digest`*, `if_policy_digest`*, `if_source_review_hash`* (take these from a fresh `review_knowledge`), `apply` (boolean, default `false`, so the default is a preview), `idempotency_key`.
+
+```json
+{ "project": "<project-id>", "actions": [{ "action_id": "<from review>", "mutation": { "operation": "remove", "entry_id": "<entry>", "expected_target": { "path": "docs/adr-001.md", "content_hash": "<hash>" } } }], "if_manifest_digest": "<digest>", "if_policy_digest": "<digest>", "if_source_review_hash": "<hash>" }
+```
+
+## Trace impact
+
+**Output shape.** `find_references` prints the trust envelope, a reference count, the target-definition candidates, then per-file sites with the enclosing caller (`:7 [AST caller function_item definition L6-8 ...]`); `compact=true` reduces each site to `file:line [kind] in symbol`. `find_dependents` prints `path (N refs: M call, K type_usage, J import)` per file. `what_changed` prints the long-form envelope and the file list. `detect_impact` prints a one-line summary followed by a JSON payload (`changed_files`, `changed_symbols`, `blast_radius` tiered by hop distance, `risk_summary`, `pagination`, `source_filter`).
+
+### `find_references`
+
+Call sites, imports, and type usages of a symbol; best-effort, so dynamic dispatch, macro-generated, and cross-language usages may be missed (the envelope says so). Parameters: `name`*, `path` and `symbol_kind` and `symbol_line` (scope a same-name ambiguity), `kind` (`call` | `import` | `type_usage` | `all` default), `mode` (`references` default | `implementations`), `direction` (implementations only: `trait` | `type` | `auto` default), `compact`, `limit` (files; default 20 and capped at 100 for references, 200 and 500 for implementations), `max_per_file` (default 10, capped at 50).
+
+```json
+{ "name": "check_token", "path": "src/auth.rs", "compact": true }
+```
+
+### `find_dependents`
+
+File-level graph: which files import this file. Parameters: `path`*, `compact`, `format` (`text` default | `mermaid` | `dot`), `limit` (default 20, capped at 100), `max_per_file` (default 5, capped at 50). Passing `name` with `path` redirects to `find_references`.
+
+```json
+{ "path": "src/auth.rs", "format": "mermaid" }
+```
+
+### `what_changed`
+
+Changed files by working tree, git ref, or timestamp. Parameters: `uncommitted` (defaults to true when no other mode is given and a repo root exists), `git_ref` (for example `HEAD~5` or `branch:main`), `since` (integer Unix seconds), `include_symbol_diff` (adds a symbol-level diff in ref and uncommitted modes), `code_only`, `language`, `path_prefix`.
+
+```json
+{ "git_ref": "HEAD~5", "include_symbol_diff": true, "code_only": true }
+```
+
+### `diff_symbols`
+
+Symbols added, removed, or modified between two git refs. Parameters: `base` (default `main`), `target` (default `HEAD`), `compact` (per-file counts), `summary_only` (one aggregate line), `code_only`, `language`, `path_prefix`.
+
+```json
+{ "base": "main", "target": "HEAD", "compact": true }
+```
+
+### `analyze_file_impact`
+
+After editing a file: re-read it from disk, update the index, report symbol churn and dependents. Parameters: `path`*, `new_file` (index a newly created file), `include_co_changes` (git temporal co-change data), `co_changes_limit` (default 10).
+
+```json
+{ "path": "src/auth.rs", "include_co_changes": true }
+```
+
+### `detect_impact`
+
+Git blast radius: a base-ref diff merged with uncommitted changes, then call-graph hops from the changed symbols. Requires a git repository. Parameters: `since` (ref to diff against HEAD; the literal `WORKTREE` diffs tracked working-tree changes against HEAD), `base_branch` (default `main`; on a repo without `main`, pass this or `since`), `depth` (default 2; above 5 is clamped to 5 with a footer), `scope` (`symbols` default | `files`), `include_untracked` (default true), `include_data` (JSON/YAML/TOML in the seed; default false).
+
+```json
+{ "since": "WORKTREE", "scope": "symbols", "depth": 3 }
+```
+
+### `validate_file_syntax`
+
+Syntax diagnostics with line and column locations for supported code and config files. Parameters: `path`*.
+
+```json
+{ "path": "Cargo.toml" }
+```
+
+## Edit
+
+**Output shape.** Edits validate against indexed structure before anything is written: an unknown symbol, ambiguous selector, or unsupported-language target fails closed with an error naming the problem. A successful or dry-run response is an envelope plus a result line:
+
+```text
+Edit safety: structural-edit-safe
+Path authority: repository-bound
+Source authority: current index
+Write semantics: dry run (no writes)
+Evidence: symbol anchor `src/auth.rs:6`
+[DRY RUN] Would replace `rotate` in src/auth.rs (old: 53 bytes -> new: 47 bytes)
+```
+
+`Write semantics` is `dry run (no writes)`, `atomic write + reindex`, or `transactional write + rollback + reindex`. See [Edit behavior](#edit-behavior).
+
+### `edit_plan`
+
+Plan before mutating: finds the symbol or file, counts references, and recommends replace, insert, or batch. Read-only. Parameters: `target`* (a symbol name or file path).
+
+```json
+{ "target": "check_token" }
+```
+
+### `replace_symbol_body`
+
+Replace a symbol's entire definition; the index resolves the range, no prior read needed. Parameters: `path`*, `name`*, `new_body`*, `if_match` (optimistic-concurrency guard: the write is rejected if the file's bytes changed since the plan), `dry_run`, `idempotency_key`, `working_directory`, `kind`, `symbol_line`.
+
+```json
+{ "path": "src/auth.rs", "name": "rotate", "new_body": "pub fn rotate() -> u32 {\n    check_token(\"x\")\n}", "dry_run": true }
+```
+
+### `edit_within_symbol`
+
+Find-and-replace inside one symbol's byte range. Parameters: `path`*, `name`*, `old_text`* (literal), `new_text`*, `replace_all` (default false: first match only), `occurrence` (Nth match, 1-based), `near_line` (match closest to this file line); `replace_all`, `occurrence`, and `near_line` are mutually exclusive.
+
+```json
+{ "path": "src/auth.rs", "name": "rotate", "old_text": "\"new\"", "new_text": "\"next\"", "near_line": 7 }
+```
+
+### `insert_symbol`
+
+Insert code before or after a named symbol; pass unindented code. Parameters: `path`*, `name`* (the anchor symbol), `content`*, `position` (`before` | `after`, default `after`).
+
+```json
+{ "path": "src/auth.rs", "name": "rotate", "position": "after", "content": "pub fn revoke() {}" }
+```
+
+### `delete_symbol`
+
+Delete a symbol's definition and nearby blank lines. Parameters: `path`*, `name`*.
+
+```json
+{ "path": "src/auth.rs", "name": "revoke", "dry_run": true }
+```
+
+### `batch_edit`
+
+Many symbol-addressed edits, across files, atomically: all resolve or none are written. Parameters: `edits`* (array of `{path, name, operation, kind, symbol_line, working_directory}`; `operation` is `{type: "replace", new_body}`, `{type: "insert_before" | "insert_after", content}`, `{type: "delete"}`, or `{type: "edit_within", old_text, new_text}`), plus `dry_run`, `idempotency_key`, `working_directory`.
+
+```json
+{ "dry_run": true, "edits": [{ "path": "src/auth.rs", "name": "rotate", "operation": { "type": "edit_within", "old_text": "\"new\"", "new_text": "\"next\"" } }] }
+```
+
+### `batch_insert`
+
+Insert the same snippet before or after many symbols. Parameters: `content`*, `position`* (`before` | `after`), `targets`* (array of `{path, name, kind, symbol_line, working_directory}`), `dry_run`, `idempotency_key`, `working_directory`.
+
+```json
+{ "position": "before", "content": "// audited", "targets": [{ "path": "src/auth.rs", "name": "check_token" }, { "path": "src/auth.rs", "name": "rotate" }], "dry_run": true }
+```
+
+### `batch_rename`
+
+Rename a symbol and update confident references project-wide; uncertain matches are listed for review rather than written. See [Ambiguous renames](#ambiguous-renames). Parameters: `path`*, `name`*, `new_name`*, `code_only` (skip docs and configs), `dry_run`, `idempotency_key`, `working_directory`, `kind`, `symbol_line`.
+
+```json
+{ "path": "src/auth.rs", "name": "check_token", "new_name": "verify_token", "dry_run": true }
+```
+
+### `symforge_edit`
+
+Single-symbol edit facade: previews by default, commits with `apply: true`. The response names the chosen legacy tool, route confidence, and an economics line, then the usual edit envelope. Parameters: `path`*, `symbol`, `op` (`replace` | `insert_before` | `insert_after` | `edit_within`; insert and edit_within use `symbol` as anchor or scope), `body` (the FULL new item for `replace`, flush-left), `old_text` / `new_text` / `replace_all` (for `edit_within`), `apply` (boolean; omitted or false previews), `if_match` (on apply, must equal the current indexed symbol body exactly), `idempotency_key`, `intent` (`edit`). `project` and `working_directory` are also accepted but left out of the advertised schema to keep the compact surface small; `working_directory` is forwarded to the edit it routes to.
+
+```json
+{ "path": "src/auth.rs", "symbol": "rotate", "op": "replace", "body": "pub fn rotate() -> u32 {\n    check_token(\"x\")\n}", "apply": true }
+```
+
+### `secret_remediate`
+
+Preview or apply remediation of a secret that content admission withheld. Never returns secret bytes. Parameters: `action`* (`externalize` | `encrypt` | `dismiss`), `finding_ids`* (non-empty array from `_meta["symforge/withheld"]`), `scope`* (one path, a list of paths, or the string `"repo"`), `preview` (boolean, default `true`; `false` applies and needs write permission), `idempotency_key`.
+
+```json
+{ "action": "externalize", "finding_ids": ["<finding-id>"], "scope": "config/app.env", "preview": true }
+```
+
+## Index
+
+### `index_folder`
+
+Open or refresh a directory and make it the active project for this connection. Parameters: `path`* (absolute or relative), `add` (boolean; open without switching; multi-project needs the daemon, and stdio or embed refuses `add: true`), `allow_protected_root` (per-request authority to index the exact protected root in read/index-only mode; never inherited by automatic discovery), `idempotency_key`.
+
+```json
+{ "path": "C:/work/other-repo", "add": true }
+```
+
+### `checkpoint_now`
+
+Write the in-memory index to `.symforge/index.bin` now, using the same atomic snapshot as shutdown. Parameters: `verify_after_write` (boolean; deserialize the snapshot and fail if it cannot be read back), `export_artifact` (boolean; also export the team bootstrap `.symforge/index.bin.zst` plus `artifact.json`, and add a `*.zst merge=ours` `.gitattributes` hint).
+
+```json
+{ "verify_after_write": true }
+```
+
+## Resources
+
+Six static resources, all `text/markdown`, as of 11.7.0. `resources/read` returns the same text the matching tool would.
+
+| URI | Returns |
 |---|---|
-| `search_symbols` | Find symbols by name, kind, language, or path prefix; omit the query to browse |
-| `search_text` | Text search with enclosing symbol context — literal, OR terms, regex, or structural AST patterns |
-| `search_files` | Find and rank paths, resolve ambiguous paths, and optionally rank by frecency or co-change |
-| `symforge_retrieve` | Retrieve full output that CCR compressed, by the hash printed in a search or discovery footer |
+| `symforge://repo/health` | Live health report for the current project runtime (what `health` prints) |
+| `symforge://repo/outline` | Compact file-level outline |
+| `symforge://repo/map` | Compact directory and symbol map |
+| `symforge://repo/changes/uncommitted` | Changed files in the current worktree |
+| `symforge://tools/catalog` | Workflow-grouped index of SymForge's tools |
+| `symforge://glossary` | Definitions of the surface's own vocabulary: project-target versus within-project filter, intents, base plus overlay, that economy figures are estimates, and status fields |
 
-## Repository knowledge
+## Resource templates
 
-Repository prose — docs, specs, plans, ADRs, runbooks, agent instructions, and
-safe configs — is a **query scope separate from code**. These tools never surface
-prose in code symbol or reference results, never bump frecency, and are read-only
-except for `curate_knowledge` in apply mode, which writes only a policy ledger.
+Four templates, all `text/markdown`. Parameters are query-string variables; omit the ones you do not need.
 
-| Tool | Purpose |
-|---|---|
-| `search_knowledge` | Exact knowledge evidence with captured source, version, and generation provenance, deterministic authority filtering, bounded bridge previews, and explicit coverage |
-| `review_knowledge` | Authority-and-hygiene dossiers in summary, exact-document, or remediation mode: aggregate evidence, bridge records, temporal provenance, eligibility blockers, stable per-source hashes |
-| `curate_knowledge` | Preview or apply approved policy mutations for exactly one current worktree. Apply requires fresh review, manifest, policy, and target guards plus durable idempotency and atomic file durability |
+| URI template | Parameters | Returns |
+|---|---|---|
+| `symforge://file/context?path={path}&max_tokens={max_tokens}` | `path`, `max_tokens` | File outline plus key external references |
+| `symforge://file/content?path={path}&start_line={start_line}&end_line={end_line}&around_line={around_line}&around_match={around_match}&match_occurrence={match_occurrence}&context_lines={context_lines}&show_line_numbers={show_line_numbers}&header={header}` | `path`, `start_line`, `end_line`, `around_line`, `around_match`, `match_occurrence`, `context_lines`, `show_line_numbers`, `header` | Cached file content with an optional line range or contextual excerpt; same selectors as `get_file_content` |
+| `symforge://symbol/detail?path={path}&name={name}&kind={kind}` | `path`, `name`, `kind` | Definition body of a symbol in a file |
+| `symforge://symbol/context?name={name}&file={file}` | `name`, `file` | Grouped references for a symbol with enclosing annotations |
 
-`source_scope` selects `current` (default), `worktrees`, `local_refs`, or `all`,
-composed from one captured source set.
+## Prompts
 
-> **What `curate_knowledge` cannot do**
->
-> It only ever writes the repo-owned `.symforge-knowledge.toml` ledger. It never
-> edits, moves, or deletes a repository document.
+Eight prompts as of 11.7.0. Each returns one user message of procedure-oriented instructions naming the SymForge tools to call next, with the project name filled in. On the compact surface the message maps each step onto `symforge` / `symforge_edit` / `status`.
 
-## Impact and change inspection
+| Prompt | Arguments | Purpose |
+|---|---|---|
+| `symforge-admin` | none | The running operator dashboard URL, or how to start it with `symforge admin` |
+| `symforge-architecture` | `area` | Architecture mapping plan from repo context |
+| `symforge-debug` | `error`*, `path` | Debugging plan using call tracing and change analysis |
+| `symforge-knowledge-hygiene` | `path_prefix` | Review knowledge evidence and prepare advisory remediation proposals without mutating files |
+| `symforge-onboard` | `area` | Codebase onboarding plan for guided exploration |
+| `symforge-refactor` | `goal`*, `target` | Refactoring plan with impact analysis |
+| `symforge-review` | `focus`, `path` | Code review plan from SymForge context surfaces |
+| `symforge-triage` | `symptom`*, `path` | Failure-triage plan from SymForge state |
 
-| Tool | Purpose |
-|---|---|
-| `find_references` | Call sites, imports, type usages, implementations, and qualified usages |
-| `find_dependents` | File-level dependency graph — what imports this file |
-| `what_changed` | Changed files by git ref, timestamp, or working tree; optionally with a symbol-level diff |
-| `diff_symbols` | Symbol-level diff between git refs |
-| `analyze_file_impact` | Reindex one file and report changed symbols and affected dependents |
-| `detect_impact` | Merge a base-ref diff with uncommitted changes, then walk the call graph to a bounded hop depth (default 2, max 5). Blast entries are tiered by hop distance; `scope=files` aggregates, `scope=symbols` is the default |
-| `validate_file_syntax` | Syntax diagnostics with line and column locations for supported code and config files |
+`*` required.
 
-## Editing
+## Protocol
 
-| Tool | Purpose |
-|---|---|
-| `edit_plan` | Inspect impact and recommend an edit sequence before modifying code |
-| `replace_symbol_body` | Replace an entire symbol body by name |
-| `edit_within_symbol` | Scoped find/replace inside one symbol |
-| `insert_symbol` | Insert code before or after a named symbol |
-| `delete_symbol` | Delete a symbol and its attached docs |
-| `batch_edit` | Apply multiple symbol-scoped edits atomically across files |
-| `batch_insert` | Insert before or after multiple symbols |
-| `batch_rename` | Rename a symbol and update references project-wide, failing closed on ambiguity |
-| `symforge_edit` | Structural edit facade: replace a whole symbol's source by name, previewing by default and committing with `apply:true`; `if_match` guards against a concurrent edit |
+SymForge is built on rmcp 3.5.0, vendored with a lifecycle patch, and speaks MCP over **stdio** and over **Streamable HTTP** (`symforge serve`, default `127.0.0.1:8787`, MCP at `/mcp`, operator dashboard at `/admin`).
 
-`edit_plan` is guarded against a specific failure it used to have: a path-shaped
-target that does not exist, or exists only as metadata, no longer degrades into
-fuzzy symbol matching. It says so instead of handing back a confident mutation
-menu aimed at an unrelated symbol in an unrelated file.
+- **Revisions.** MCP **2026-07-28** is served alongside every legacy revision back to 2024-11-05 (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25, 2026-07-28). The advertised set is a frozen allow-list in `supported_protocol_versions()`, so protocol exposure changes only by deliberate edit, never by a dependency bump. Revision 2026-07-28 has no `initialize` handshake. An `initialize` that names 2026-07-28 is answered with `2025-11-25`: rmcp echoes a requested version only when it has a handshake, otherwise it falls back to the server's own version, which SymForge leaves at rmcp's default 2026-07-28 and which also has no handshake, so it picks the newest allow-listed version that has one. `tests/rmcp3_protocol.rs` pins this.
+- **Caching.** Static list surfaces carry SEP-2549 cache hints (one hour, `Public`). `resources/read` is pinned uncacheable and `Private`.
+- **Mixed-surface deployments.** The `Public` hint on `tools/list` assumes one surface configuration per HTTP origin. If you front a full-surface and a compact-surface SymForge under a single origin, do not let them share a public cache: full-surface tool schemas would leak to compact-deployment clients. The dispatch gate still blocks those calls; it does not undo the schema disclosure.
+- **Vendored lifecycle patch.** It lets discover-then-initialize sessions skip per-request `_meta`. It lives in the repository's `[patch]` section, which crates.io installs ignore, so a `cargo install` build keeps the unpatched behavior until upstream ships the fix.
 
-## Indexing and checkpointing
+## Compact surface
 
-| Tool | Purpose |
-|---|---|
-| `index_folder` | Reindex a repository from scratch, with an optional `idempotency_key` for safe retries; `add:true` opens an additional project alongside the current one |
-| `checkpoint_now` | Atomically write the in-memory index to `.symforge/index.bin`, optionally verifying it reads back. In daemon-proxy mode the checkpoint runs against the daemon's authoritative index, and a degraded local fallback discloses itself in the receipt |
+Setting `SYMFORGE_SURFACE=compact` collapses `tools/list` to three tools. It is a documented escape hatch for token-sensitive setups, **not the default and not recommended for general agent use**. The six resources, four templates, and eight prompts are unchanged.
 
-## The compact surface
+| Tool | Purpose | Parameters |
+|---|---|---|
+| `symforge` | Read, search, and navigate through one natural-language request | `query` (the phrase to route; an empty query is rejected as an invalid request), `intent` (optional hint: `orient` `find` `read` `trace` `impact` `edit` `meta` `auto`), `path`, `symbol`, `max_tokens`, `preview`, `project`, `projects` |
+| `symforge_edit` | Structural edits behind an economics gate | Same schema as [`symforge_edit`](#symforge_edit) |
+| `status` | Index health and trust envelope; names the active surface | Same schema as [`status`](#status) |
 
-Setting `SYMFORGE_SURFACE=compact` collapses `tools/list` to three tools:
+```json
+{ "query": "who calls check_token", "intent": "trace" }
+```
 
-| Tool | Purpose |
-|---|---|
-| `symforge` | Read, search, and navigate through one natural-language `intent` parameter |
-| `symforge_edit` | Structural edits behind an economics gate |
-| `status` | Index health and trust envelope |
-
-This is a documented escape hatch for token-sensitive setups, **not the default
-and not recommended for general agent use**. The gate is real enforcement, not
-just hiding: on the compact profile, a `tools/call` naming any tool outside the
-compact three is rejected at dispatch.
+The gate is real enforcement, not hiding: on the compact profile a `tools/call` naming any tool outside these three is rejected at dispatch with an `invalid_request` error. For scale, a test pins the compact `tools/list` payload at or under 5,000 bytes; the full 40-tool payload carries every schema and is not byte-pinned. The repeat-call notice described below is inert on the compact surface.
 
 ## Retired names
 
-`trace_symbol` is **retired**. The daemon still routes it and returns an explicit
-deprecation warning, but generated client allow-lists do not grant it. Use
-`get_symbol_context` with `sections=[...]` for multi-hop symbol context, or
-`find_references` for callers, imports, type usages, and implementations.
+`trace_symbol` is **retired**. The daemon still routes it and returns an explicit deprecation warning, but generated client allow-lists do not grant it. Use `get_symbol_context` with `sections=[...]` for multi-hop symbol context, or `find_references` for callers, imports, type usages, and implementations.
 
-`repair_index`, `get_index_run`, and `cancel_index_run` remain retired. No
-durable run IDs are exposed. The replacement recovery workflow is on
-[[Runtime-Model]].
+`detect_changes` is a CBM-compatibility alias: the daemon routes it to `detect_impact` and prepends a deprecation warning.
 
-## Result status metadata
+`repair_index` is intentionally retired, and `get_index_run` and `cancel_index_run` remain retired. No durable run IDs are exposed. The replacement recovery workflow is `health` or `health_compact`, then inspecting `.symforge/quarantine/index-snapshots/`, then an `index_folder` reset when a rebuild is required; see [[Runtime-Model]].
 
-Tool responses carry machine-readable status metadata where the transport can
-carry it, so an agent can distinguish found, not found, ambiguous, invalid
-request, empty result, and internal failure. The human-readable text remains,
-but prefer the stable status metadata when deciding whether a step succeeded.
-
-## Ranking options
+## Ranking
 
 `search_files` ranks path matches by default.
 
@@ -151,130 +505,49 @@ but prefer the stable status metadata when deciding whether a step succeeded.
 { "query": "cache", "rank_by": "frecency" }
 ```
 
-```json
-{ "query": "routes", "rank_by": "path+cochange", "anchor_path": "src/auth/routes.rs" }
-```
+Frecency favors files recently and repeatedly touched, decaying on a 7-day half-life. It is bumped by the commitment read tools (`get_file_context`, `get_file_content`, `get_symbol`, `get_symbol_context`) and never by discovery tools (`search_files`, `search_text`, `search_symbols`), which avoids a feedback loop where searched-but-ignored files drift upward. `SYMFORGE_FRECENCY` unset keeps history in memory for the session; a truthy value persists it to `.symforge/frecency.db`; other values turn collection off (full list on [[Environment-Setup-Scripts]]).
 
-Frecency favors files recently and repeatedly touched through *commitment* tools,
-decaying on a 7-day half-life. Discovery tools — `search_symbols`, `search_text`,
-`search_files`, `ask`, `explore`, `investigation_suggest` — never bump it, and
-`search_files(rank_by="frecency")` reads the signal without creating it. That
-avoids a feedback loop where searched-but-ignored files drift upward as if they
-had been used.
-
-Co-change ranking mines git history. An anchor must clear a path-confidence floor
-before promotion applies, and chore files (lockfiles, changelogs, workflows)
-never act as anchors. When a capability is unavailable, stale, disabled, or still
-preparing, the response says so with the precise reason and falls back to path
-ranking.
-
-Use `debug_ranking=true` for the full scoring rationale, or set
-`SYMFORGE_DEBUG_RANKING=1` to default it on.
+Co-change ranking mines git history and is computed lazily on first request (`SYMFORGE_COUPLING` controls warm-up). When a capability is unavailable, stale, disabled, or still preparing, the response says so with the reason and falls back to path ranking. Use `debug_ranking=true` for the scoring rationale, or set `SYMFORGE_DEBUG_RANKING=1` to default it on.
 
 ## Structural search
 
-`search_text` matches AST shapes when `structural=true`.
+`search_text` matches AST shapes when `structural=true`: `$NAME` captures one node and `$$$` captures zero or more.
 
-```text
-search_text(query="fn $NAME($$$) { $$$ }", structural=true, language="Rust")
+```json
+{ "query": "fn $NAME($$$) { $$$ }", "structural": true, "language": "Rust" }
 ```
-
-`$NAME` captures one AST node. `$$$` captures zero or more nodes.
 
 ## Edit behavior
 
-- symbol-addressed range resolution, doc-comment aware
-- automatic indentation where supported
-- **tee snapshots**: the pre-write file is preserved under `.symforge/tee/`
-  before every edit lands
-- **atomic writes**: temp file in the same directory, fsync, then rename over
-  the target
-- **reindex from disk**: after the write, the index is rebuilt from the persisted
-  on-disk bytes, never the in-memory buffer, and those bytes are re-classified
-  through content admission — an edit that introduces a credential is withheld
-  from the index rather than silently published
-- optional `idempotency_key`: same key plus same canonical request replays the
-  stored result; same key plus a different request is a deterministic conflict.
-  Dry runs do not reserve replay state
-- result-status metadata and per-operation batch statuses
+- Symbol-addressed range resolution, doc-comment aware, with automatic indentation where supported.
+- **Tee snapshots.** The pre-write file is preserved under `.symforge/tee/` before an edit lands. Retention is 200 snapshots and 7 days by default (`SYMFORGE_TEE_MAX_COUNT`, `SYMFORGE_TEE_MAX_AGE_DAYS`; `0` disables that pruning).
+- **Atomic writes** where the receipt says `atomic write + reindex`.
+- **Reindex from disk.** After the write the index is rebuilt from the bytes that landed on disk, never from the in-memory buffer, and those bytes are re-scanned by content admission, so an edit that introduces a credential is withheld rather than silently published.
+- **Idempotency.** An optional `idempotency_key` replays the stored result for the same canonical request and conflicts deterministically for a different one.
+- **Result status** metadata (`symforge/result_status`, for example `dry_run_success`) where the tool reports it.
+- **`edit_plan` does not guess.** A path-shaped target that does not exist, or exists only as metadata, is reported as such rather than degrading into fuzzy symbol matching.
 
 ### Ambiguous renames
 
-`batch_rename` never rewrites a same-named symbol it cannot prove belongs to the
-target. When the index holds two or more definitions of a name, bare and
-unqualified references are surfaced as *uncertain* rather than written. A
-qualified reference stays writable only when its immediate qualifier matches the
-resolved target's `impl` owner and that owner name is unique among the ambiguous
-definitions. This is Tier-0 syntactic qualifier matching, not type inference.
+`batch_rename` never rewrites a same-named symbol it cannot prove belongs to the target. When the index holds two or more definitions of a name, bare and unqualified references are surfaced as *uncertain* rather than written, and a dry run lists confident and uncertain matches in separate sections. A qualified reference stays writable only when its immediate qualifier matches the resolved target's `impl` owner and that owner name is unique among the ambiguous definitions. This is syntactic qualifier matching, not type inference. Names inside string literals, dynamic imports, and macro-generated code can still need a manual search.
 
 ### Worktree routing
 
-Every edit tool accepts an optional `working_directory` naming a sibling git
-worktree. Supplying it is explicit call-time routing consent: SymForge validates
-the worktree, maps the indexed path into it, writes there, and the response
-self-describes with `wrote_to`, `indexed_path`, and `rerouted`.
+The seven structural edit tools accept an optional `working_directory` naming a sibling git worktree (`batch_edit` and `batch_insert` also per edit or target; `symforge_edit` accepts and forwards it unadvertised). Supplying it is explicit call-time routing consent: SymForge validates the worktree, maps the indexed path into it, writes there, and appends target evidence to the response (the requested workspace, the actual write target, the indexed path, and whether the edit was rerouted). `SYMFORGE_WORKTREE_AWARE` set to anything other than empty, `1`, `true`, `yes`, `on`, or `explicit` blocks requested routing before any write.
 
-- **Routed edits compound.** When the worktree target has diverged from the
-  indexed copy, the single-symbol edit tools re-read and re-parse the target
-  bytes as the edit base, and the envelope reports
-  `Source authority: worktree target (rebased)`.
-- **The index stays truthful.** A routed write never replaces the index entry
-  for the indexed copy with worktree bytes.
-- **Batch tools fail closed on divergence.** `batch_edit`, `batch_insert`, and
-  `batch_rename` splice index-resolved byte ranges, so a rerouted batch onto a
-  diverged target refuses, naming the divergence, rather than overwriting
-  earlier routed edits.
+- **Routed edits compound.** When the worktree target has diverged from the indexed copy, the single-symbol edit tools re-read and re-parse the target bytes as the edit base, and the envelope reports `Source authority: worktree target (rebased)`.
+- **The index stays truthful.** A routed write never replaces the index entry for the indexed copy with worktree bytes.
+- **Batch tools fail closed on divergence.** `batch_edit`, `batch_insert`, and `batch_rename` splice index-resolved byte ranges, so a rerouted batch onto a diverged target refuses, naming the divergence, instead of overwriting earlier routed edits.
 
-## Prompts
+## Repeat-call notice
 
-- `symforge-review` — code review planning
-- `symforge-architecture` — architecture mapping
-- `symforge-triage` — failure triage
-- `symforge-onboard` — codebase onboarding
-- `symforge-refactor` — refactor planning
-- `symforge-debug` — debugging plan
-- `symforge-knowledge-hygiene` — review knowledge evidence and prepare advisory
-  remediation proposals without mutating files
-
-Each returns procedure-oriented instructions and resource links telling the agent
-which SymForge tools to call next.
-
-## Resources
-
-Static resources:
-
-- `symforge://repo/health`
-- `symforge://repo/outline`
-- `symforge://repo/map`
-- `symforge://repo/changes/uncommitted`
-- `symforge://tools/catalog` — workflow-grouped index of SymForge's tools
-- `symforge://glossary` — legend for the surface's own vocabulary (trust
-  envelopes, dispositions, capability states)
-
-Resource templates:
-
-- `symforge://file/context?path={path}&max_tokens={max_tokens}`
-- `symforge://file/content?path={path}&start_line=...&end_line=...&around_line=...`
-- `symforge://symbol/detail?path={path}&name={name}&kind={kind}`
-- `symforge://symbol/context?name={name}&file={file}`
-
-Static list surfaces carry SEP-2549 cache hints (1 hour, `Public`).
-`resources/read` is pinned uncacheable and `Private`.
-
-> **Mixed-surface deployments**
->
-> The `Public` cache hint on `tools/list` assumes one surface configuration per
-> HTTP origin. If you front a full-surface and a compact-surface SymForge under a
-> single origin, do not let them share a public cache: full-surface tool schemas
-> would leak to compact-deployment clients. The dispatch gate still blocks those
-> calls — but it does not undo the schema disclosure.
+On the stdio session, the third identical serve of `search_symbols`, `search_text`, `get_repo_map`, `find_references`, or `find_dependents` with an unchanged rendered body appends a notice and sets `_meta["symforge/repeat_notice"]`. It reports the repetition and stops; it does not predict that the result cannot change. The Streamable HTTP lane is stateless and never accumulates.
 
 ## Practical defaults
 
-- Use `get_file_context` before reading source files.
-- Use `search_symbols`, `search_text`, or `search_files` before broad raw scans.
-- Use `get_file_content` for exact docs and config prose.
-- Use `search_knowledge` to recover a past decision or rule from repository prose.
-- Use `edit_plan` before non-trivial edits.
-- Use `analyze_file_impact` after targeted edits.
-- Use `index_folder` after broad multi-file work or a root change.
+- `get_file_context` before reading source files.
+- `search_symbols`, `search_text`, or `search_files` before a broad raw scan.
+- `get_file_content` for exact docs and config prose.
+- `search_knowledge` to recover a past decision from repository prose.
+- `edit_plan` before a non-trivial edit, `analyze_file_impact` after it.
+- `index_folder` after broad multi-file work or a root change.

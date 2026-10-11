@@ -1,289 +1,474 @@
 # Architecture and How It Works
 
-**Verified against SymForge 10.0.0 on 2026-08-07.**
-
 SymForge is a local-first MCP server for code intelligence. It serves an agent
 from a live repository index instead of making the agent assemble context by
 reading broad chunks of files.
 
 > **Use this page for**
 >
-> understanding what SymForge owns, how admission and the index work, and where
-> the boundary sits between SymForge, the shell, and the client.
-
-## Runtime diagram
-
-```mermaid
-flowchart TD
-    accTitle: SymForge runtime architecture
-    accDescr: Clients reach SymForge over stdio, HTTP, or in-process. Startup restores a snapshot or cold-loads through the admission scout. The live index backs the tool, read-gate, and edit lanes.
-
-    subgraph Entry["Entry points"]
-        MCPC["MCP clients<br/>stdio"]
-        HTTPC["MCP clients<br/>Streamable HTTP"]
-        EMB["Embedding platform<br/>symforge::embed"]
-    end
-
-    subgraph Serving["Serving"]
-        STDIO["stdio server<br/>src/protocol"]
-        SERVE["symforge serve<br/>src/server — /mcp, /admin"]
-        DMN["shared daemon<br/>src/daemon.rs"]
-    end
-
-    subgraph Admission["Admission and parsing"]
-        SCOUT["metadata-first scout<br/>one disposition per file"]
-        SECRET["content policy<br/>src/knowledge"]
-        TS["tree-sitter<br/>src/parsing — 25 grammars"]
-        KB["knowledge bridge<br/>docs, specs, safe configs"]
-    end
-
-    subgraph Index["Live index — src/live_index"]
-        LI["LiveIndex<br/>symbols, refs, content, manifest"]
-        SIGS["git signals<br/>frecency, co-change, hotspots"]
-        SNAPB[".symforge/index.bin"]
-        BV["background verify"]
-    end
-
-    subgraph Out["Answer and write lanes"]
-        TOOLS["tools, resources, prompts<br/>trust envelopes — src/stel"]
-        RG["read_gate<br/>admit_disk_read"]
-        ED["structural edits<br/>tee, atomic write, reindex"]
-    end
-
-    MCPC --> STDIO
-    HTTPC --> SERVE
-    STDIO --> DMN
-    DMN --> LI
-    STDIO --> LI
-    SERVE --> LI
-    EMB --> LI
-
-    SCOUT --> SECRET
-    SECRET --> TS --> LI
-    SECRET --> KB --> LI
-    SIGS --> LI
-    SNAPB --> LI
-    LI --> SNAPB
-    LI --> BV --> LI
-
-    LI --> TOOLS
-    TOOLS --> RG
-    TOOLS --> ED
-    ED --> LI
-```
+> understanding what SymForge owns, how a request travels from the client to the
+> index and back, and what makes the answers trustworthy. For how the process
+> behaves while it runs (startup, snapshots, stores, recovery), see
+> [[Runtime-Model]].
 
 ## What SymForge owns
 
 First stop for repository orientation, file outlines, symbol lookup and source
-reads, text search with enclosing symbol context, structural AST search, reference
-and dependent tracing, changed-file and symbol-diff inspection, blast-radius
-analysis, syntax diagnostics, repository-knowledge search and hygiene review, edit
-planning, symbol-scoped source edits, and post-edit impact analysis.
+reads, text search with enclosing symbol context, structural AST search,
+reference and dependent tracing, changed-file and symbol-diff inspection,
+blast-radius analysis, syntax diagnostics, repository-knowledge search and
+hygiene review, edit planning, symbol-scoped source edits, and post-edit impact
+analysis.
 
 It does not replace `cargo`, `npm`, test runners, package managers, Docker,
 process control, runtime debugging, OS diagnostics, or literal document reads
 where exact prose is the target.
 
-## Core data flow
+## How it works
 
-1. Startup discovers the workspace root and binds it (unless auto-indexing is
-   off).
-2. **Snapshot fast path**: the persisted `.symforge/index.bin` is offered to a
-   single staleness-gated loader. If it is usable, the index rehydrates without
-   re-parsing and a background verification reconciles it against disk. If it is
-   absent, stale, corrupt, version-mismatched, or bound to a different root, the
-   loader returns nothing and the cold path runs unchanged.
-3. **Cold path**: a metadata-first scout gives every in-scope file exactly one
-   terminal disposition. A multi-gigabyte model or dataset is cataloged by
-   metadata and never read.
-4. Admitted content crosses the content policy. Secret-bearing files fail closed
-   to metadata-only under a versioned detector and are withheld from every
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 400}}}%%
+flowchart TD
+    accTitle: SymForge architecture
+    accDescr: MCP clients reach the server over stdio or HTTP, embedders call the engine in-process. Startup restores a current-format snapshot or treats an older file as an untrusted seed, then the preventive lifecycle and admission scout feed the live index, which backs the tool, read-gate, and edit lanes.
+
+    subgraph Clients["Clients"]
+        MCP["MCP clients\nClaude · Codex · Gemini\nCursor · Grok · Kilo"]
+        LIB["Embedding platforms\nsymforge::embed, no MCP"]
+    end
+
+    subgraph Surfaces["Server surfaces"]
+        STDIO["stdio MCP server"]
+        HTTP["symforge serve\nStreamable HTTP\n/mcp + /admin"]
+        DAEMON["optional shared daemon\nloopback, token auth"]
+    end
+
+    subgraph Startup["Index startup"]
+        SNAP["format-10 snapshot\nor untrusted older seed"]
+        SCOUT["metadata-first scout\none disposition per file"]
+        PARSE["tree-sitter, 19 grammars\n+ 6 text/config parsers"]
+        KNOW["knowledge lane\ndocs, specs, safe configs"]
+        LIFE["preventive lifecycle\ncandidates, leases, verify"]
+    end
+
+    subgraph Core["Live index"]
+        IDX["LiveIndex\nsymbols, refs, content"]
+        SIG["ranking signals\nfrecency, co-change"]
+        VERIFY["background verify\nreconcile vs disk"]
+    end
+
+    subgraph Lanes["Answer + write lanes"]
+        TOOLS["40 advertised tools\nresources + prompts\ntrust envelopes"]
+        GATE["read_gate\nadmit_disk_read"]
+        EDITS["structural edit engine"]
+    end
+
+    MCP --> STDIO
+    MCP --> HTTP
+    STDIO --> DAEMON
+    DAEMON --> IDX
+    HTTP --> IDX
+    STDIO --> IDX
+    LIB --> IDX
+
+    SNAP --> LIFE --> IDX
+    SCOUT --> PARSE --> IDX
+    SCOUT --> KNOW --> IDX
+    SIG --> IDX
+    IDX --> VERIFY --> IDX
+    IDX --> SNAP
+
+    IDX --> TOOLS
+    TOOLS --> GATE
+    TOOLS --> EDITS
+    EDITS --> IDX
+```
+
+The read path is deliberately local. Symbol spans depend on the exact bytes in
+the current workspace, so SymForge serves from an in-process index whenever it
+can. Two consequences matter most:
+
+- **Every raw-disk read goes through one gate.** Any lane that reopens a file
+  from disk, rather than serving bytes already in the index, routes through
+  `admit_disk_read`. See [The single raw-read gate](#the-single-raw-read-gate).
+- **Warm start skips the parse phase only for a current-format snapshot.** The
+  stdio path, the daemon, and `symforge serve` consult the persisted snapshot
+  through the same loader. A matching format skips the parse and reconciles
+  against disk in the background while already serving. Any older format is an
+  untrusted seed and confers no authority. See Index lifecycle (V11) on [[Runtime-Model]].
+
+## Surfaces
+
+| Surface | How it is reached | Notes |
+|---|---|---|
+| stdio MCP server | `symforge` with no subcommand, launched by the client | Answers the handshake at once; the project runtime is built behind it |
+| Shared daemon | Started automatically by the stdio server, or `symforge daemon` | One index shared by several sessions; loopback-only by default, bearer token always required (generated when none is configured) |
+| Operator server | `symforge serve` | Streamable HTTP at `/mcp`, operator dashboard at `/admin`, default `127.0.0.1:8787` |
+| Embedded engine | `symforge::embed` in-process | No MCP, no server modules in the build. See [[Embedding-the-Engine]] |
+
+All three server surfaces run the same tool, resource, and prompt handlers: 40
+advertised tools on the default full surface (41 registered; the `symforge`
+facade is compact-only), 6 resources, 4 resource templates, and 8 prompts, as
+of 11.7.0. `SYMFORGE_SURFACE=compact` narrows `tools/list` to `symforge`,
+`symforge_edit`, and `status`. Tool parameters are on [[Tool-Reference]].
+
+When the stdio server finds a project root it opens a daemon session for it,
+unless `SYMFORGE_NO_DAEMON` is set to something other than `0` or empty. If
+the daemon cannot be reached it falls back to a local in-process index. Mode
+details are in Serving modes on [[Runtime-Model]].
+
+## Index startup
+
+The 11.x binary runs the **preventive index lifecycle**: incomplete
+observations cannot publish as current, candidates promote only when complete,
+and queries run under a lease. There is no switch back to V10 behavior.
+
+1. **Bind a root.** `SYMFORGE_WORKSPACE_ROOT` wins when set and safe; otherwise
+   the `.git` walk starts at `CLAUDE_PROJECT_DIR` (when Claude Code exports it)
+   or the process working directory. Forbidden or overly broad roots are
+   refused, and the server starts unbound. `index_folder` binds later.
+2. **Offer the snapshot.** `.symforge/index.bin` goes to one loader shared by
+   stdio, daemon, and serve. It restores only a format-10 snapshot whose secret
+   policy, project identity, source identity, and secret-dismissal digest all
+   match. Anything else returns nothing and the cold path runs. An older format
+   is copied as an untrusted seed under `.symforge/v11/` and left in place until
+   the first snapshot write moves it into `.symforge/quarantine/` (see Index
+   lifecycle (V11) on [[Runtime-Model]]); other mismatches are quarantined. When `index.bin` is missing,
+   a team artifact at `.symforge/index.bin.zst` is tried first.
+3. **Cold path: admission scout.** A metadata-first scout gives every in-scope
+   file exactly one terminal disposition before anything is read. A
+   multi-gigabyte model or dataset is cataloged by metadata and never read.
+4. **Content policy.** Admitted bytes cross a versioned secret detector.
+   Secret-bearing files fail closed to metadata-only and are withheld from every
    response, snapshot, and log.
-5. Source files parse with tree-sitter extractors; config and document files use
-   dedicated extractors; repository prose enters the knowledge lane.
-6. Symbols, references, file text, parse diagnostics, and the coverage manifest
-   are published into `LiveIndex`.
-7. Query tools read from the in-process index. Raw-disk reads route through the
-   admission gate.
-8. The watcher, `analyze_file_impact`, and reconciliation keep changed files
-   fresh.
+5. **Parse.** Source files go through tree-sitter (19 grammars) and config and
+   text files through 6 dedicated parsers. See
+   [[Supported-Languages-and-Config-Formats]].
+6. **Knowledge lane.** Docs, specs, plans, ADRs, and safe configs are indexed as
+   a scope separate from code, so prose never contaminates symbol or reference
+   results.
+7. **Publish.** Symbols, references, file text, parse diagnostics, and the
+   coverage manifest are published into `LiveIndex` as one generation.
+
+## The live index and ranking signals
+
+`LiveIndex` holds symbols, references, file contents, the trigram index, and the
+admission manifest in memory. Query tools read it in process; nothing is
+re-parsed per request. The watcher, `analyze_file_impact`, and the edit tools
+keep changed files current.
+
+Two ranking signals feed ranking:
+
+- **Frecency** favors files your tool calls actually read, on a 7-day
+  half-life. Only the read tools `get_file_context`, `get_file_content`,
+  `get_symbol`, and `get_symbol_context` bump it; it does not come from git,
+  which only resets it when `HEAD` changes. Discovery tools deliberately never
+  bump it: searching for a file is not
+  working on it, and self-bumping searches would corrupt the ranking through a
+  feedback loop.
+- **Co-change coupling** is mined from git history, gated behind an
+  anchor-confidence floor, with chore files excluded as anchors.
+
+When a signal is unavailable, stale, or disabled, the response names the reason
+and falls back visibly.
+
+## Background verify
+
+A restored snapshot is served immediately but labeled: its load source is
+`SnapshotRestore` and its verify state is `Pending` until a background pass
+reconciles it against disk. While verification runs, envelopes read
+`index (verifying against disk)` instead of `current index`. A path the verify
+withheld is refused with an unverified-since-restore notice rather than served
+from the snapshot. `checkpoint_now` refuses to persist a restored index whose
+verify is pending, running, or failed, because writing it would stamp unverified
+rows with current disk mtimes.
 
 ## The single raw-read gate
 
-Any protocol lane that reopens a repository file *from disk* — rather than
-serving bytes already held in the index — routes through `admit_disk_read` in
-`src/protocol/read_gate.rs`.
+Any protocol lane that fetches repository bytes from outside the in-memory index
+routes through [`src/protocol/read_gate.rs`](https://github.com/special-place-ai-heaven/symforge/blob/main/src/protocol/read_gate.rs).
+Two object stores are covered, not one:
 
-The gate **owns the read**. It classifies the exact buffer it just read and hands
-that buffer back only on a permit verdict, so no caller can classify one set of
-bytes and then render another. It refuses on:
+| Store | Entry points |
+|---|---|
+| Working tree | `admit_disk_read`, `admit_worktree_text` |
+| Git objects | `admit_git_text` |
+
+The gate **owns the fetch**. It classifies the exact buffer it just obtained and
+hands that buffer back only on a permit, so no caller can classify one set of
+bytes and render another. Lanes also state which authority they ride on:
+`resolve_generation_bytes` serves only what the index published and never
+touches disk, while `observe_disk_beneath` always reads disk, confined beneath
+the workspace root.
+
+It refuses on:
 
 - the current sensitive-path rule, before reading anything;
 - a recorded content demotion on the publication that produced the miss;
-- bytes that exceed the scan limit or fail text decoding — these are refused
-  *before* content classification so the refusal message can be honest;
+- a path that escapes the root (absolute, `..`, or a symlink resolving outside);
+- bytes that exceed the scan limit or fail text decoding, refused before
+  content classification so the message stays honest;
 - a content-detector verdict on the bytes just read.
 
-Two refusal messages exist, not one, because the recovery action differs:
-"withheld by admission" (a policy verdict — reindexing will not change it in the
-way you hope) versus "withheld unscanned" (the detector could not inspect these
-bytes at all). A missing manifest entry is **not** authorization: it means the
-manifest has nothing to say, and the current-bytes classification still applies.
-
-`disk_read_would_refuse` is the no-read prediction used to key advice text, so no
-message ever points a caller at a read the gate is certain to refuse. It is
-deliberately conservative — a `false` is advice, not authorization.
+"Withheld by policy" and "withheld unscanned" are separate messages because the
+recovery differs. A missing manifest entry is **not** authorization; the
+current-bytes classification still applies. `disk_read_would_refuse` predicts a
+refusal without reading, so advice text never points at a read the gate is
+certain to refuse; a `false` from it is advice, not authorization.
 
 ## Admission reasons that do not lie
 
-A file demoted to metadata-only reports a specific reason. `SkipReason` carries
-`SizeCeiling`, `DenylistedExtension`, `SizeThreshold`, `BinaryContent`,
-`DependencyLockfile`, `Untracked`, `UnsupportedLanguage`, `GeneratedOutput`,
-`PolicyWithheld`, `UnsupportedTextEncoding`, `UnsupportedPath`, `LfsPointer`, and
-`Unreadable`.
+A file demoted to metadata-only reports a specific `SkipReason`: `SizeCeiling`,
+`DenylistedExtension`, `SizeThreshold`, `BinaryContent`, `DependencyLockfile`,
+`Untracked`, `UnsupportedLanguage`, `GeneratedOutput`, `PolicyWithheld`,
+`UnsupportedTextEncoding`, `UnsupportedPath`, `LfsPointer`, or `Unreadable`.
 
-That list is the fix for a real defect: eleven unrelated dispositions used to
-collapse into `UnsupportedLanguage`, so a secret-detector verdict on perfectly
-valid TypeScript was surfaced as a positive, wrong claim about the file's
-language, and an I/O error looked like a grammar SymForge does not support.
+That list fixed a real defect: eleven unrelated dispositions used to collapse
+into `UnsupportedLanguage`, so a secret-detector verdict on valid TypeScript
+surfaced as a wrong claim about the file's language, and an I/O error looked
+like a missing grammar. `PolicyWithheld` is deliberately neutral about *which*
+rule fired. Withholding a reason and asserting a false one are not the same
+thing.
 
-`PolicyWithheld` is deliberately neutral about *which* rule fired. It discloses
-that the demotion was a policy one rather than a technical one — a bit the read
-gate already answers on request — while keeping path-rule versus content-detector
-hidden. Withholding a reason and asserting a false one are not the same thing.
+## Trust envelopes
 
-`SkipReason` and `MetadataOnlyReason` are both `#[non_exhaustive]`, because they
-are reachable from the semver-public embed facade and will keep gaining variants
-as admission gets more honest.
+Query responses open with a header so the agent knows how much to believe the
+result:
+
+| Line | Values |
+|---|---|
+| `Match type` | exact, constrained, or heuristic |
+| `Source authority` | `current index`, `index (verifying against disk)`, `index (UNVERIFIED against disk)`, `disk-refreshed`, or `worktree target (rebased)` for routed edits |
+| `Parse state` | parsed, partial, or metadata-only for the files involved |
+| `Completeness` | full, budget-limited, or truncated by a result cap, with the real numbers |
+| `Scope` | what was searched, and which noise classes (vendor, generated, tests, personal tooling) were filtered |
+| `Evidence` | `file:line` anchors the agent can jump to |
+
+On a fully trusted result the first four lines collapse into one `Trust:` line;
+`Scope` and `Evidence` always stay. The collapse is decided from the index's own
+measured freshness, not from a label the caller passes. It used to be a string
+comparison every code-navigation caller satisfied with a literal, which made the
+loud form unreachable on the lane agents navigate by. Now a `Verifying` or
+`Degraded` index always renders the full header.
+
+Truncation is never silent. `ask` reports route confidence (`exact`,
+`inferred`, or `fallback`), its rationale, and a next step, and lowers its own confidence on
+compound questions instead of returning a confident false negative.
+
+## Machine-readable result status
+
+Alongside the text, tool results carry `_meta` that a client can branch on
+without parsing prose. Keys are defined in
+[`src/protocol/result_status.rs`](https://github.com/special-place-ai-heaven/symforge/blob/main/src/protocol/result_status.rs):
+
+| `_meta` key | Carries |
+|---|---|
+| `symforge/result_status` | `outcome_class`: `found`, `not_found`, `ambiguous`, `invalid_request`, `empty_result`, or `internal_failure` |
+| `symforge/project_evidence` | Which project served the call: id, name, canonical root, index generation, index state, load source, file and symbol counts |
+| `symforge/repeat_notice` | Present only when the repeat-call notice fires. See Repeat-call notice on [[Runtime-Model]] |
+
+Reads set the MCP error flag only for `invalid_request` and
+`internal_failure`; an empty or not-found read is a successful query. Mutations
+(the edit tools and `secret_remediate`) set it for every outcome except
+`found`, so an edit that changed nothing is never reported as success. Evidence
+attaches centrally at the `call_tool` and `read_resource` seam, so plain-string
+tools and resource reads disclose the project binding too, including an explicit
+unbound disclosure.
+
+## The life of an edit
+
+What happens between "replace this function" and a trustworthy receipt:
+
+```mermaid
+sequenceDiagram
+    accTitle: Structural edit flow
+    accDescr: The agent plans, SymForge resolves and validates the target, snapshots the file, writes atomically, re-reads from disk, re-classifies the bytes, and returns a receipt.
+    autonumber
+    participant A as Agent
+    participant S as SymForge
+    participant I as LiveIndex
+    participant FS as Workspace or worktree
+
+    A->>S: edit_plan(target)
+    S->>I: resolve target, blast radius
+    I-->>A: impact + suggested tool sequence
+
+    A->>S: replace_symbol_body(..., [working_directory])
+    S->>S: route path (explicit worktree consent)
+    S->>I: resolve symbol, validate capability
+    S->>FS: tee snapshot under .symforge/tee/
+    S->>FS: atomic write (temp, fsync, rename)
+    S->>FS: re-read the persisted bytes
+    S->>S: re-classify content admission
+    alt bytes now withheld by policy
+        S->>I: evict path from the index
+    else admitted
+        S->>I: reparse, publish on-disk bytes
+    end
+    S-->>A: receipt: safety mode, source authority, wrote_to, indexed_path, rerouted
+```
+
+- **Validated before disk.** Unknown symbols, ambiguous selectors, and
+  unsupported-language targets fail closed with an error naming the problem.
+- **Atomic.** The new bytes go to a unique temp file in the same directory, are
+  `fsync`ed, and renamed over the target. With `if_match`, the re-read and rename
+  run under a per-path lock and a concurrent change is refused, not overwritten.
+- **Rebuilt from disk.** The index is rebuilt from the bytes that actually
+  landed, never from the in-memory buffer, and those bytes are re-scanned. An
+  edit that introduces a credential evicts the file from the index instead of
+  publishing it; later reads fall through to the read gate, which refuses.
+- **Worktree routing** is opt-in per call. See
+  Worktree-aware editing on [[Runtime-Model]].
+
+## Expected-partial parse quarantine
+
+Some valid code trips upstream tree-sitter grammar limits, for example
+TypeScript `import('rxjs').Subscription[]` or Angular `@if (a > b)` control flow
+in `.html` templates. `health` separates these *expected* partials from real
+defects only after a proof:
+
+1. Neutralize **only** the suspected construct, token-preservingly (a space
+   replaces the offending characters, so adjacent tokens cannot fuse).
+2. Re-parse the **whole** file.
+3. Excuse the file **if and only if** the re-parse is completely clean.
+
+A broken file that merely contains the known construct stays an unexpected
+partial. Verdicts are memoized by content hash.
+
+## What makes it different
+
+The decisions that separate SymForge from "grep over MCP". Several have their
+own section above; the rest are here.
+
+- **A preventive lifecycle behind the MCP tools.** The agent still calls
+  `search_symbols` and `get_file_context`. Incomplete observations cannot
+  become current, and an answer not obtained through a current selection is not
+  served as a hit. See [Index startup](#index-startup).
+- **Trust envelopes on every answer**, with the compact form earned by measured
+  freshness. See [Trust envelopes](#trust-envelopes).
+- **A gate that owns its read.** See [The single raw-read gate](#the-single-raw-read-gate).
+- **Admission reasons that do not lie.** See
+  [Admission reasons that do not lie](#admission-reasons-that-do-not-lie).
+- **Sound parse quarantine.** See
+  [Expected-partial parse quarantine](#expected-partial-parse-quarantine).
+- **Ranking signals that cannot inflate themselves.** See
+  [The live index and ranking signals](#the-live-index-and-ranking-signals).
+- **Worktree-aware edits.** The seven structural edit tools accept an optional
+  `working_directory` naming a sibling git worktree (see Worktree-aware editing
+  on [[Runtime-Model]] for the list). Supplying it is explicit
+  routing consent; SymForge validates the worktree, maps the indexed path into
+  it, writes there, and reports `wrote_to`, `indexed_path`, and `rerouted`.
+  Parallel agent sessions each edit their own worktree against one shared index.
+- **Renames that stay sound on ambiguous names.** `batch_rename` never rewrites
+  a same-named symbol it cannot prove belongs to the target. When the index
+  holds several definitions of a name, bare references are reported as
+  uncertain instead of written. A qualified reference stays writable only when
+  its qualifier matches the resolved target's owner and that owner is unique
+  among the candidates. This is syntactic qualifier matching, not type
+  inference.
+- **A daemon that fails closed.** It binds loopback-only by default, requires
+  an explicit opt-in plus a warning for anything else, and requires a bearer
+  token on every route except `/health`, generating one when none is
+  configured. Stale-daemon cleanup refuses to kill what it cannot positively identify
+  as its own, and refuses to delete the discovery records of a daemon it
+  declined or failed to kill. See Serving modes on [[Runtime-Model]].
+- **Repository knowledge as a separate, trust-labeled scope.** Knowledge units
+  carry separate lifecycle, authority, code-evidence, and retrieval axes.
+  `review_knowledge` calls a current-implementation claim diverged only on
+  exact proof (a missing path or symbol, or a structured-value mismatch); age
+  and mtime are review signals, never staleness proof; a declared proposal or
+  ADR stays labeled intent. Curation is preview-first and writes only the
+  `.symforge-knowledge.toml` policy ledger, never your documents.
+
+## Crate doors
+
+The crate has exactly two public doors. Everything the lifecycle knows
+(supervisor, candidate pipeline, observer, verification, query leases) sits
+behind them.
+
+| Door | Feature | What it is |
+|---|---|---|
+| `symforge::embed` | `embed` (with `default-features = false`) | Open one `EmbeddedSourceHandle` through `ProcessIndexRuntime`; typed search returns `Claim`s with provenance, refresh returns an `OperationReceipt`, refusals are `SourceRefusalKind`. `symforge::embed::parity` holds additive query contracts versioned separately from the frozen V11 core |
+| `symforge::server_api` | `server` (the default) | `run(argv) -> Result<ServerExit, ServerBootstrapError>`. The `symforge` binary is a shim over this door |
+
+The engine-only build compiles parsing, indexing, search, and git without the
+daemon, sidecar, protocol server, or CLI. The V10 crate-root modules
+(`symforge::live_index`, `::parsing`, authorityless search, snapshot loaders)
+are gone. Parameter-level reference: [[Embedding-the-Engine]]. Migration crib:
+[docs/migrations/v11-index-lifecycle.md](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/migrations/v11-index-lifecycle.md).
+
+## Protocol
+
+Built on rmcp 3.5.0, vendored with a lifecycle patch
+([vendor/rmcp/SYMFORGE-PATCH.md](https://github.com/special-place-ai-heaven/symforge/blob/main/vendor/rmcp/SYMFORGE-PATCH.md)):
+sessions that discover before they initialize no longer need per-request
+`_meta`. `supported_protocol_versions()` is a frozen allow-list (2024-11-05,
+2025-03-26, 2025-06-18, 2025-11-25, and 2026-07-28), so protocol exposure
+changes only by deliberate edit, never by a dependency bump.
+
+Static list surfaces (tools, prompts, resources, templates) carry SEP-2549 cache
+hints at 1 hour and `Public`; `resources/read` is pinned `ttl_ms=0` and
+`Private`. Because `tools/list` is `Public`, do not put a full-surface and a
+compact-surface SymForge behind one HTTP origin with a shared cache.
+
+Binding from client roots (`bind_workspace_from_client_roots`) is on a deletion
+clock: when rmcp removes its deprecated Roots API, that path goes and clients
+bind with `index_folder`.
 
 ## Main code areas
 
 | Area | Role |
 |---|---|
-| `src/protocol/` | MCP surface: tool handlers, edit tools, prompts, resources, result metadata, formatting, surface profiles, and the raw-read gate |
-| `src/live_index/` | In-memory file/symbol/reference store, queries, search, snapshots and portable artifacts, single-file reindex seam, knowledge bridge, rank signals |
-| `src/knowledge/` | Content admission policy, secret detection, knowledge classification, scan limits |
+| `src/protocol/` | MCP surface: tool handlers, edit tools, prompts, resources, result metadata, formatting, the raw-read gate, the repeat-call tracker |
+| `src/index_lifecycle/` | V11 preventive lifecycle: authority, candidates, observer, verification, query leases, the embed handle |
+| `src/live_index/` | In-memory store, queries, search, snapshots and team artifacts, rank signals, knowledge bridge |
+| `src/knowledge/` | Content admission policy, secret detection and dismissals, knowledge classification and curation |
 | `src/parsing/` | Tree-sitter integration, language and config extractors, cross-references, diagnostics |
-| `src/stel/`, `src/stel_core/` | Token-economics layer: planner, controller, executor, trust envelope, durable ledger, calibration |
-| `src/server/` | `symforge serve`: Streamable HTTP `/mcp`, operator dashboard `/admin`, auth and API keys |
+| `src/stel/`, `src/stel_core/` | Token-economics layer: planner, trust envelope, durable ledger, calibration |
+| `src/server/` | `symforge serve`: Streamable HTTP `/mcp`, dashboard `/admin`, auth and API keys |
 | `src/daemon.rs` | Shared local daemon, session routing, backward-compat tool aliases |
-| `src/sidecar/` | Local sidecar state, token stats, HTTP handler surfaces |
-| `src/cli/` | `init`, `daemon`, `serve`, `setup`, `admin`, `hook`, `trust`, `analytics`, `update` |
+| `src/sidecar/` | Loopback HTTP sidecar that answers `symforge hook` |
 | `src/watcher/` | Filesystem watching and reconciliation |
-| `src/discovery/` | Project-root discovery, root binding, state placement |
-| `src/edit_safety/` | Tee snapshots and edit trust |
-| `src/embed.rs` | The semver-public facade for library embedders |
-| `src/analytics/` | Local SQLite analytics store and bounded background writer |
-| `npm/` | JavaScript launcher and npm packaging tests |
+| `src/discovery/` | Project-root discovery, root binding, admission scout |
+| `src/edit_safety/` | Tee snapshots, atomic writes, project-config trust |
+| `src/worktree.rs` | Worktree routing for edit tools |
+| `src/cli/` | Subcommands; see Commands on [[Install-and-Client-Setup]] |
+| `src/embed.rs`, `src/server_api.rs` | The two public crate doors |
+| `npm/` | JavaScript launcher and npm packaging |
 
 ## Design decisions
 
 - **Local-first index.** Source spans depend on exact local bytes, so query
   serving stays in process whenever possible.
 - **Snapshots are acceleration, not authority.** `.symforge/index.bin` warms
-  startup; current files, watcher events, and reindexing remain the source of
-  truth, and a restored index carries `SnapshotRestore` / `Pending` labels until
-  background verification finishes.
-- **One decision point per policy.** Snapshot staleness is decided solely inside
+  startup; current files, watcher events, and reindexing stay the source of
+  truth.
+- **One decision point per policy.** Snapshot admission is decided only inside
   the loader, shared by stdio, daemon, and serve. Raw-disk admission is decided
-  solely inside the read gate. Content classification happens on the same
-  allocation that gets published.
-- **Explicit recovery.** Bad parses and stale state surface in `health`. Recovery
-  is `validate_file_syntax`, `analyze_file_impact`, `checkpoint_now`, and — when
-  the evidence says the snapshot should not be reused — an explicit
-  `index_folder` reset.
-- **Capability evidence.** Optional ranking and routing features report whether
-  they were applied, unavailable, disabled by policy, stale, or falling back.
-- **No fake success.** Result metadata distinguishes found, empty, ambiguous,
-  invalid, and failure states separately from the human-readable text.
+  only inside the read gate. Content is classified on the same allocation that
+  gets published.
+- **Explicit recovery.** There is no background repair job. Recovery is a
+  sequence the operator drives; see Recovery on [[Runtime-Model]].
+- **No fake success.** Result metadata separates found, not found, empty,
+  ambiguous, invalid, and failure states from the human-readable text.
 
-## The reporting invariant
+### The reporting invariant
 
 A component may not report success for an operation whose completion it did not
-observe. Not "attempted", not "usually works", not "the code path that does it
-was called" — observed.
+observe. Not "attempted", not "the code path was called": observed.
 
-This is a binding rule in this repository, and it exists because six defects
-fixed on 2026-08-06 were one defect wearing different clothes, and every one of
-them shipped green:
-
-- daemon cleanup deleted a live daemon's discovery records on branches where the
-  safety gate *refused* to terminate it, leaving an orphan that kept serving its
-  own index while being neither discoverable nor stoppable;
-- both re-parse loops discarded a result that can be `Skipped` / `ReadError` /
-  `NotFound`, then asserted in a comment that those files had been re-parsed;
-- the trust envelope chose its compact form by string comparison against a
-  literal every code-navigation caller passed, asserting a currency it never
-  measured;
-- `index_folder(add:true)` advertised a project name no selector could resolve.
-
-The recurring shape is that **the thing that reports is not the thing that
-knows**. When adding any status line, banner, envelope, or success return, the
-question to answer is: what did this observe, and what does it emit when the
-observation fails?
-
-## Trust envelopes
-
-Query responses open with a machine-readable header so the agent knows how much
-to believe the result:
-
-- **Match type** — exact, constrained, or heuristic.
-- **Source authority** — current index, disk-refreshed, or worktree target
-  (rebased) for routed edits.
-- **Parse state** — parsed, partial, or metadata-only for the files involved.
-  Metadata-only says exactly that, rather than the misleading "parsed".
-- **Completeness** — full, budget-limited, or truncated by a result cap, always
-  with the actual numbers.
-- **Scope** — what was searched, and which noise classes (vendor, generated,
-  tests, personal tooling) were filtered.
-- **Evidence anchors** — `file:line` references the agent can jump to.
-
-As of 10.0.0 the compact-versus-loud form of that header is derived from a
-measured freshness status at every envelope site.
-
-Truncation is never silent. `ask` extends the same idea to routing: it reports
-route confidence (`exact` versus `inferred`), its rationale, and a suggested next
-step, and downgrades its own confidence on compound questions rather than
-returning a confident false negative.
-
-## Expected-partial parse quarantine
-
-Some valid code trips upstream tree-sitter grammar limitations — for example
-TypeScript `import('rxjs').Subscription[]`, or Angular `@if (a > b)` control flow
-inside `.html` templates. SymForge separates these *expected* partials from
-genuine repository defects in `health`, but only after a proof:
-
-1. Neutralize **only** the suspected construct, token-preservingly (a space
-   replaces the offending characters, so adjacent tokens can never fuse).
-2. Re-parse the **whole** file.
-3. Excuse the file **if and only if** the re-parse is completely clean.
-
-A genuinely broken file that merely contains the known construct stays classified
-as an unexpected partial, so real defects cannot hide behind grammar limitations.
-Verdicts are memoized by content hash, so repeated `health` calls and render paths
-do not re-pay the parse cost.
-
-## Protocol
-
-Built on **rmcp 3.1.0**. `supported_protocol_versions()` is an explicit frozen
-allow-list — 2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25, and **2026-07-28** —
-so protocol exposure changes only by deliberate edit, never by a dependency bump.
-
-The endpoint is deliberately mixed: a modern strict-metadata half and a legacy
-HTTP-200 JSON-RPC half. Static list surfaces (tools, prompts, resources,
-templates) carry SEP-2549 cache hints at 1 hour and `Public`; `resources/read` is
-pinned `ttl_ms=0` and `Private`.
-
-Evidence attachment happens centrally at the `call_tool` / `read_resource` seam,
-so plain-string tools and resource reads disclose the project binding — including
-an explicit unbound disclosure when nothing is bound.
-
-Legacy roots binding is on a deletion clock: when rmcp removes the deprecated
-Roots API, that path is deleted and clients are directed to `index_folder`.
+The rule exists because six defects fixed on 2026-08-06 were one defect in
+different clothes, and every one shipped green: daemon cleanup deleted a live
+daemon's discovery records on branches where it had *refused* to terminate it;
+two re-parse loops discarded a result that can be `Skipped`, `ReadError`, or
+`NotFound` and then called those files re-parsed; the trust envelope chose its
+compact form from a literal every caller passed; and `index_folder(add:true)`
+advertised a project name no selector could resolve. The shared shape: **the
+thing that reports is not the thing that knows.**
 
 ## Typical agent workflow
 
-1. `health` to confirm index and runtime state.
+1. `health` or `status` to confirm index and runtime state.
 2. `get_repo_map`, `explore`, or `ask` to orient.
 3. `search_symbols`, `search_text`, or `search_files` to narrow.
 4. `get_file_context`, `get_symbol`, or `get_symbol_context` to inspect.

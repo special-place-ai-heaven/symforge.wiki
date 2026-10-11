@@ -1,97 +1,159 @@
 # SymForge Wiki
 
-This wiki is the long-form reference for SymForge. The repository README is the
-fast product entry point. The wiki explains how the runtime, tools, supported
-inputs, embedding surface, and setup flows work after SymForge is installed.
+SymForge is a local-first [MCP](https://modelcontextprotocol.io) server that
+gives an AI coding agent a symbol-level view of a repository, so it can ask
+precise questions instead of reading whole files, running broad greps, or
+editing code with blind string replacement. It is written in Rust, parses with
+tree-sitter, holds the active workspace in memory, and answers over MCP on stdio
+or Streamable HTTP. Every answer carries a machine-readable **trust envelope**:
+what kind of match it was, how authoritative the source was, whether the result
+was complete, and where the evidence lives. When SymForge cannot answer
+exhaustively, it says so.
 
-> **Start here**
->
-> Use the repository README for what SymForge is, install, first-run setup, and
-> the product overview. Use this wiki when you need operational detail, exact
-> tool behavior, or deeper architecture.
+This wiki holds the full detail behind the repository README. The README is the
+short read; each of its topics links here.
 
-**Verified against SymForge 10.0.0 on 2026-08-07.** Claims on these pages are
-traced to source in the `main` branch. Where a number is measured, the page
-names the artifact, the version, and the date it was measured.
+## Snapshot as of 11.7.0
 
-## Current snapshot
+Counts that move between releases are as of 11.7.0.
 
-- Rust-native, local-first MCP server for AI coding agents. Rust 1.96.0,
-  edition 2024.
-- **39 MCP tools advertised** on the default full surface. Forty are registered;
-  the fortieth is the compact-surface `symforge` facade, which the full profile
+- **Tools.** 40 advertised on the default full surface; 41 are registered. The
+  forty-first is the compact-only `symforge` facade, which the full profile
   filters out because `symforge_retrieve` is its full-surface equivalent. A
-  client reporting 39 is correct.
-- Six resources, four resource templates, and seven prompts.
-- Built on **rmcp 3.1.0**, serving MCP **2026-07-28** alongside every legacy
-  revision back to 2024-11-05, from a frozen allow-list.
-- Trust envelopes on query responses: match type, source authority, parse state,
-  completeness, scope, and `file:line` evidence anchors.
-- **25 tree-sitter grammars** — 19 source languages plus JSON, TOML, YAML,
-  Markdown, plain text, and dotenv. GitHub Actions workflow facts on top.
-- Two lanes over one index: **code intelligence** and **repository knowledge**
-  (docs, specs, plans, safe configs), kept deliberately separate.
-- In-process `LiveIndex` is the primary read path. An optional daemon shares
-  state across local sessions; `symforge serve` exposes the same surface over
-  Streamable HTTP with an operator dashboard at `/admin`.
-- Local state lives under `.symforge/`: index snapshot and quarantine, pre-write
-  tee copies, idempotency records, optional ranking stores, sidecar metadata,
-  optional analytics.
-- **Embeddable**: the engine compiles without the server behind a semver-stable
-  `symforge::embed` facade, for platforms integrating in-process rather than
-  over MCP.
-- npm distribution ships prebuilt binaries for Windows x64, Linux x64, macOS
-  arm64, and macOS x64 as **optional dependencies**. There is no postinstall
-  downloader and no install-time client configuration.
+  client reporting 40 is correct. `SYMFORGE_SURFACE=compact` exposes three tools:
+  `symforge`, `symforge_edit`, `status`.
+- **Resources and prompts.** Six resources, four resource templates, eight
+  prompts (including `symforge-admin`).
+- **Protocol.** MCP 2026-07-28 plus every legacy revision back to 2024-11-05, from
+  a frozen allow-list. Transports: stdio, and Streamable HTTP via `symforge serve`.
+- **Parsing.** 19 tree-sitter grammars plus 6 text and config parsers.
+- **Platforms.** Windows x64, Linux x64, macOS arm64, macOS x64. npm needs Node 18+;
+  there is no postinstall step.
+- **Clients.** `symforge init` defaults to `--client all` and knows 13: claude,
+  claude-desktop, codex, gemini, grok, kilo-code, cursor, omp, cline, roo, vscode,
+  copilot, continue. kilo-code, roo, vscode and continue are workspace-local.
+- **Snapshots.** Snapshot format 10.
+- **Embedding.** The engine compiles without the server behind `symforge::embed`;
+  `symforge::embed::parity` serves every MCP tool, resource and prompt natively.
+- **Toolchain.** Rust 1.96.0, edition 2024.
 
-## Use the README for
+## Why SymForge
 
-- what SymForge is and why
-- installing through npm
-- `symforge init` and client configuration
-- the CLI at a glance
-- the shape of the product
+Coding agents burn most of their context window on *finding* code, not changing
+it. A whole-file read to inspect one function, a grep that returns 400 raw lines,
+a rename done with blind string replacement: each costs tokens, invites mistakes,
+and erodes trust in the result. SymForge answers the same questions from an
+in-memory, symbol-level index:
 
-[Repository README](https://github.com/special-place-ai-heaven/symforge/blob/main/README.md)
+| Instead of | Use | What changes |
+|---|---|---|
+| Reading a 2,000-line file | `get_file_context` | Outline, imports, consumers: decide before you read |
+| Broad `grep -r` | `search_text` | Matches arrive grouped by enclosing symbol, not as raw lines |
+| Guessing who calls a function | `find_references`, `get_symbol_context` | Exact call sites, imports, type usages |
+| Find-and-replace refactors | `replace_symbol_body`, `batch_rename` | Structural edits validated against the index |
+| Re-reading docs to recover a past decision | `search_knowledge` | Doc and spec evidence with heading context and `file:line` |
 
-## Use the wiki for
+What has and has not been measured about token savings, with method and date, is
+on [[Benchmarks-and-Token-Savings]].
 
-- the setup prompt for agents and client rules
-- architecture, admission, and data-flow detail
-- the complete tool reference
-- runtime, daemon, serve, snapshot, and local-state behavior
-- the embedding surface for library integrators
-- supported languages and repository-intelligence formats
-- environment variables and platform-specific setup snippets
-- benchmark methodology, and what has and has not been re-measured
+> **Scope.** SymForge is for code intelligence and code editing. Use it before raw
+> file reads, broad text search, or manual string edits when the task is about
+> source code. Use the shell for builds, tests, package managers, containers and
+> process work, and exact file reads when literal docs or config text is the
+> thing being inspected.
 
-## Pages
+## What it gives an agent
 
-### Setup and configuration
+| Capability | What it means in practice |
+|---|---|
+| **Live repository index** | Symbols, references, file contents, and ranking signals (frecency from the files tool calls read, co-change from git history) held in memory and kept current by a filesystem watcher |
+| **Symbol-aware reading** | Outlines, imports, consumers, symbol bodies, and targeted excerpts; a raw file read becomes the exception |
+| **Search and exploration** | Symbols, text, paths, natural-language concepts, and AST-shaped structural patterns, with bounded output and stated ranking reasons |
+| **Repository knowledge** | Docs, specs, plans, ADRs, and safe configs indexed as a scope *separate* from code, so prose never contaminates symbol or reference results |
+| **Knowledge hygiene** | Read-only dossiers that separate implemented reality from declared intent; curation is preview-first and only ever writes a policy ledger, never your documents |
+| **Impact tracing** | Call sites, dependents, symbol diffs, changed files, and blast radius seeded from the symbols that actually changed |
+| **Structural editing** | Replace, insert, delete, batch-edit, and rename by indexed structure, with a pre-write snapshot and a receipt naming exactly what was written where |
+| **Snapshot warm start** | A current-format snapshot can skip the parse phase; a snapshot from 10.x (format 7) is an untrusted seed: it never confers authority, a copy goes under `.symforge/v11/`, and the first snapshot write moves the original into `.symforge/quarantine/` |
+| **Preventive index lifecycle** | One bad observation cannot publish mixed or false-current state. Candidates promote only when complete; queries run under a strict lease; answers that are not current say so |
+| **Content admission** | One gate decides what may be read, parsed, or disclosed; secret-bearing files fail closed to metadata-only under a versioned detector |
+| **Local daemon and HTTP serve** | Share one index across sessions, or run an operator server with a dashboard at `/admin` |
+| **Embeddable engine** | The indexing, search, parsing, and editing engine compiles without the server, behind a semver-stable facade plus a versioned MCP-parity namespace |
 
-- [[Agent-Setup-Prompt]]
-- [[Environment-Setup-Scripts]]
+Local state lives under `.symforge/` in the workspace: the index snapshot and its
+quarantine directory, pre-write `tee/` copies, idempotency records, and the
+optional frecency and coupling databases. The 11.7.0 server records no
+analytics and creates no analytics database. Nothing leaves the machine.
 
-### Product and architecture
+## README and wiki
 
-- [[Architecture-and-How-It-Works]]
-- [[Runtime-Model]]
+| | README | Wiki |
+|---|---|---|
+| Purpose | What SymForge is, the shape of the product, the quick start | The detail: exact behavior, every flag and variable, internals |
+| Install and `symforge init` | Commands to copy | [[Install-and-Client-Setup]]: every client, every file written |
+| Tools | The grouped list | [[Tool-Reference]]: parameters, output shapes, examples |
+| Architecture | Diagram and the decisions that matter | [[Architecture-and-How-It-Works]] and [[Runtime-Model]] |
+| Embedding | The facade at a glance | [[Embedding-the-Engine]] |
+| Measurements | A link | [[Benchmarks-and-Token-Savings]] |
 
-### Tooling and capability reference
+Claims on these pages are traced to source on the `main` branch and written for
+11.7.0. Where a number is measured, the page names the file that records it, the
+version, and the date. A page that cannot cite a measurement does not state one.
 
-- [[Tool-Reference]]
-- [[Supported-Languages-and-Config-Formats]]
+## Page guide
 
-### Integrating SymForge
+Each README section, and the page that holds its detail.
 
-- [[Embedding-the-Engine]]
+| README section | Wiki page |
+|---|---|
+| Why SymForge | this page |
+| How it works | [[Architecture-and-How-It-Works]] |
+| Install and quick start, Clients | [[Install-and-Client-Setup]] |
+| Tools | [[Tool-Reference]] |
+| Embedding | [[Embedding-the-Engine]] |
+| Index lifecycle and recovery | [[Runtime-Model]] |
+| Configuration (variables) | [[Environment-Setup-Scripts]] |
+| Configuration (daemon, serve) | [[Runtime-Model]] |
+| Benchmarks | [[Benchmarks-and-Token-Savings]] |
+| Development (languages, grammars) | [[Supported-Languages-and-Config-Formats]] |
+| Development (build, test, CI, releases) | [[Development]] |
 
-### Performance and tradeoffs
+### Setup
 
-- [[Benchmarks-and-Token-Savings]]
+- [[Install-and-Client-Setup]]: npm and cargo install, platforms, WSL, update,
+  what `symforge init` writes for each client, workspace-local clients,
+  `--scan`, `--apply`, `--serve-url`, and every CLI command.
+- [[Agent-Setup-Prompt]]: a prompt to paste into your coding agent so it
+  installs, configures the right client, confirms the connection, and prefers
+  SymForge for code work.
+- [[Environment-Setup-Scripts]]: the reference for every `SYMFORGE_*` variable,
+  with defaults, plus per-environment setup snippets.
 
-> **Rule of thumb**
->
-> Let SymForge own semantic code understanding and structural source edits. Let
-> the shell own builds, tests, package managers, containers, and runtime process
-> work.
+### Product and runtime
+
+- [[Architecture-and-How-It-Works]]: the index, admission, lifecycle and the
+  edit pipeline.
+- [[Runtime-Model]]: daemon, `serve`, snapshots, recovery, local state.
+
+### Reference
+
+- [[Tool-Reference]]: every tool, resource and prompt.
+- [[Supported-Languages-and-Config-Formats]]: grammars, text and config
+  parsers, workflow facts.
+
+### Integrating
+
+- [[Embedding-the-Engine]]: the `symforge::embed` facade and its MCP-parity
+  namespace.
+
+### Benchmarks
+
+- [[Benchmarks-and-Token-Savings]]: the measurements the repository records,
+  with method and date, and the ones nobody has taken.
+
+### Contributing
+
+- [[Development]]: building, testing, CI and releases.
+
+> **Rule of thumb.** Let SymForge own semantic code understanding and structural
+> source edits. Let the shell own builds, tests, package managers, containers
+> and runtime process work.
