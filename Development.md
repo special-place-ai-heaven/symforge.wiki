@@ -9,9 +9,9 @@
 
 The toolchain is pinned by
 [`rust-toolchain.toml`](https://github.com/special-place-ai-heaven/symforge/blob/main/rust-toolchain.toml):
-Rust 1.96.0 with `rustfmt` and `clippy` (as of 11.7.0). `rustup` resolves the pin
+Rust 1.100.0 with `rustfmt` and `clippy` (as of 12.0.0). `rustup` resolves the pin
 automatically on first `cargo` use. The crate is edition 2024. The npm wrapper in
-`npm/` needs Node.js; CI runs its tests on Node 20.
+`npm/` needs Node.js 18+; CI runs its tests on Node 20.
 
 A cold build compiles 19 tree-sitter C grammars, bundled SQLite, and a vendored
 libgit2 (built with CMake), so the first build is long. Later builds are
@@ -27,8 +27,8 @@ Cargo features:
 
 | Feature | Meaning |
 |---|---|
-| `server` (default) | The MCP server, daemon, sidecar, watcher, and CLI |
-| `embed` | The engine-only build for library embedders: parsing, live index, query, and git, with no daemon, sidecar, server, or CLI. See [[Embedding-the-Engine]] |
+| `server` (default) | The MCP server, Code Mode sandbox (`monty`), daemon, sidecar, watcher, and CLI |
+| `embed` | The engine-only build for library embedders: parsing, live index, query, and git, with no daemon, sidecar, server, Code Mode sandbox, or CLI. See [[Embedding-the-Engine]] |
 | `cbm-spike` | Internal falsifier spike (the resolver under `src/parsing/resolver/`). Not a supported configuration |
 | `__test-internals` | Repository-internal test door. Not a supported configuration |
 
@@ -38,9 +38,10 @@ Run these from the repository root. They are the commands CI runs on every pull
 request.
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo fmt --all -- --check
+cargo clippy --all-targets --all-features -- -D warnings
 cargo test --lib --bins --tests -- --test-threads=1
+cargo test --no-default-features --features embed --lib --tests -- --test-threads=1
 cargo bench --bench observed_refresh_gate_v1 -- --test
 cargo build --release
 
@@ -102,23 +103,35 @@ parallelism with `-j 8` (or lower).
 ## CI gates on pull requests
 
 [`ci.yml`](https://github.com/special-place-ai-heaven/symforge/blob/main/.github/workflows/ci.yml)
-runs once per pull request. Every job waits for the first two gates.
+runs on every pull request and push to `main`. `plan` selects self-hosted Linux
+runners (falling back to GitHub-hosted runners for forks, `ci-hosted`, or when
+no self-hosted slot is free) and GitHub-hosted Windows shards (`lint`, `1/3`,
+`2/3`, `3/3`, or one `all` shard when an idle self-hosted Windows runner is
+selected), and skips heavy Rust jobs when no code changed. `ci-result` is the
+single required status check aggregating every job.
 
 | Job | What it checks |
 |---|---|
-| `conventional-commits` | The PR title is a conventional-commit subject: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, or `test` |
-| `release-version` | Version-sync tests (`python -m unittest discover -s execution -p 'test_*.py'`), every text blob in the index is LF, the V11 lifecycle checks, and `python execution/version_sync.py check` (release metadata stays aligned) |
-| `rust` | `cargo fmt --check`, a single `rmcp` major in the dependency graph, `cargo clippy --all-targets -- -D warnings`, the suite and bench smoke from the Test section, `cargo build --release`, and the tool-correctness harness (`node scripts/verify-tools.cjs --bin target/release/symforge`, run against both fixtures; needs `ripgrep`) |
-| `embed-build` | The embed build, clippy, lib tests, and the `embed_bound_index` contract from the Embed builds section |
-| `embed-musl` | The embed build and clippy cross-compiled to musl |
-| `darwin-serve-port` | `cargo test --test serve_port -- --test-threads=1` on macOS |
+| `plan` | Selects Linux and Windows runner labels and detects whether code changed |
+| `conventional-commits` | The PR title or pushed commit subject is a conventional-commit subject: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, or `test` |
+| `release-version` | Release-Please recovery contract tests (`node --test execution/test_release_please.cjs`), version-sync tests (`python -m unittest discover -s execution -p 'test_*.py'`), standing token-benchmark harness tests (`python -m unittest discover -s research/token-benchmark/tests -p 'test_*.py'`), LF-only index blob check, Feature 020 V11 refreeze and lifecycle traceability checks, and `python execution/version_sync.py check` |
+| `lint` | `cargo fmt --check`, single `rmcp` major in `cargo metadata`, and `cargo clippy --all-targets -- -D warnings` |
+| `test` (`test-build`) | Builds test binaries, clones phase-0 golden-replay corpora, and runs `cargo nextest run` (process-per-test) plus Feature 020 Slice 0 oracle checks |
+| `bench` | `cargo bench --bench observed_refresh_gate_v1 -- --test` smoke check |
+| `release-build` | `cargo build --release` and `scripts/verify-tools.cjs` against both fixtures |
+| `embed-build` | Engine-only `embed` build, clippy, external consumer check, lib tests, `embed_bound_index`, and embed parity/replay contracts |
+| `server-embed-parity` | `cargo clippy --all-targets --all-features -- -D warnings` plus server-and-embed parity and integration tests |
+| `embed-musl` | Engine-only `embed` build and clippy cross-compiled to `x86_64-unknown-linux-musl` |
+| `advisories` | `cargo deny check advisories` |
 | `npm` | `npm test` in `npm/` |
-| `windows-native` | `cargo fmt --check`, clippy, `cargo check` of the embed build, and `cargo nextest run --no-fail-fast` (process-per-test) on Windows |
+| `windows-native` | 4 shards on GitHub-hosted Windows (`lint`, `1/3`, `2/3`, `3/3`): `cargo fmt --check`, clippy, `cargo check --no-default-features --features embed`, server-and-embed parity tests, and partitioned `cargo nextest run --no-fail-fast` |
+| `ci-result` | Requires every upstream job to pass or be skipped by design |
 
-Scheduled (weekly) and manual runs add `performance-smoke`: the ignored
-1000-file load test and the portable coupling-calibration smoke, both in
-`--release`. Full real-repository coupling calibration is operator-triggered and
-never part of standard CI.
+Scheduled and manual (`workflow_dispatch`) runs add `serial-suite` (serial
+`cargo test -- --test-threads=1`) and `performance-smoke` (the ignored 1000-file
+load test, portable coupling-calibration smoke, and large-file indexing timing
+test in `--release`). Full real-repository coupling calibration is
+operator-triggered and never part of standard CI.
 
 Two files are pinned by tests, so editing them is a code change:
 
@@ -137,20 +150,23 @@ is in `.github/release-please-config.json` and `.github/.release-please-manifest
 the release workflow is `.github/workflows/release.yml`.
 
 1. A push to `main` runs the release workflow. It re-verifies the commit
-   (version sync, the Rust suite, the embed build, npm tests, and the
-   tool-correctness harness) before anything is released.
+   (version sync, the Rust suite, the embed build, and npm tests) before
+   anything is released.
 2. Release Please opens a release PR that bumps the version and writes
    `CHANGELOG.md`. The workflow merges that PR, then creates the GitHub release at
    the gated commit.
-3. Binaries are built for `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`,
-   `aarch64-apple-darwin`, and `x86_64-apple-darwin`, and attached to the release
-   with the npm tarballs.
-4. The crate is published to crates.io and the npm packages (root plus one per
-   platform) to npm, after the build and asset upload succeed.
+3. Release binaries are built for **`x86_64-pc-windows-msvc`**
+   (`symforge-windows-x64`) and **`x86_64-unknown-linux-gnu`**
+   (`symforge-linux-x64`), and attached to the GitHub release alongside the npm
+   tarballs. (macOS prebuilt packages are not built; macOS users build from
+   source.)
+4. The `symforge` crate is published to crates.io and the npm packages (root
+   `symforge` plus `symforge-windows-x64` and `symforge-linux-x64`) are
+   published to npm after the build and asset upload succeed.
 
-Version fields in `Cargo.toml`, `npm/package.json`, and the four
-`npm/platforms/*/package.json` files are updated by Release Please; do not bump
-them by hand.
+Version fields in `Cargo.toml`, `npm/package.json`, and
+`npm/platforms/*/package.json` are updated by Release Please; do not bump them
+by hand.
 
 Because the version comes from commit subjects, a malformed squash message can
 make a change invisible to Release Please: no changelog entry and no bump, with no

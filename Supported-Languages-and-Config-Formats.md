@@ -7,7 +7,7 @@
 
 SymForge parses **19 languages with tree-sitter grammars** and reads **6 text and
 config formats with native parsers**: **25 grammars** in total, one `LanguageId`
-variant each (`src/domain/index.rs`; counts as of 11.7.0).
+variant each (`src/domain/index.rs`; counts as of 12.0.0).
 `symforge::embed::engine_info()` returns the same list at runtime as compile-time
 constants. See [[Embedding-the-Engine]].
 
@@ -31,7 +31,7 @@ Source languages (tree-sitter, in `LanguageId` declaration order):
 | Swift | `.swift` | `tree-sitter-swift` | functions, classes, structs, enums, protocols, extensions | calls, imports, type usage, implements |
 | Kotlin | `.kt` `.kts` | `tree-sitter-kotlin-sg` | functions, classes, interfaces, enums, objects | calls, imports, type usage |
 | Dart | `.dart` | `tree-sitter-dart` (nielsenko) | classes (including mixins, extensions, extension types), enums, methods, constructors, functions, getters, setters | calls, imports, type usage |
-| Perl | `.pl` `.pm` | `ts-parser-perl` | subs, packages and classes | calls, imports |
+| Perl | `.pl` `.pm` | `ts-parser-perl` (`2.0`) | subs, packages and classes | calls, imports |
 | Elixir | `.ex` `.exs` | `tree-sitter-elixir` | `def`/`defp`/`defmacro`/`defmacrop`, `defmodule` | calls, imports |
 | HTML | `.html` | `tree-sitter-html` | top-level and custom elements, `ng-template`, template references (`#name`), Angular `@if`/`@for`/`@switch`/`@defer` blocks and `@let` | none |
 | CSS | `.css` | `tree-sitter-css` | rule sets, custom properties, `@media`, `@keyframes`, `@import`, other at-rules | none |
@@ -43,7 +43,7 @@ Text and config formats (native parsers, no tree-sitter):
 |---|---|---|---|
 | JSON | `.json` | `serde_json` | nested key paths. Tolerates the JSONC dialect: comments, trailing commas, and a leading BOM are blanked without moving any byte offset |
 | TOML | `.toml` | `toml_edit` | tables, keys, arrays of tables; falls back to a line scan for files `toml_edit` rejects |
-| YAML | `.yaml` `.yml` | `serde_yaml_ng` | nested key paths, plus GitHub Actions facts (below) |
+| YAML | `.yaml` `.yml` | `serde-saphyr` | nested key paths, plus GitHub Actions facts (below) |
 | Markdown | `.md` `.mdx` | built-in scanner | section-header hierarchy; fenced code blocks are not read as headings |
 | Text | `.txt` `.text` `.rst` `.adoc` `.asciidoc` `.org` `.ini` `.conf` `.properties` `.xml` `.json5`; extensionless `README`, `CHANGELOG`, `LICENSE`, `NOTICE`, `AGENTS`, `CLAUDE`, `CONTRIBUTING`, `SECURITY`, `GOVERNANCE`, `.gitignore`, `.gitattributes`, `.editorconfig` | UTF-8 decoder | none; exact safe text for the repository-knowledge lane. A file that is not valid text is reported as `undecodable text encoding` (`SkipReason::UnsupportedTextEncoding`) |
 | Env (dotenv) | `.env`, `.env.*`, `*.env` | built-in scanner | variable names (the key before `=`) |
@@ -103,8 +103,11 @@ decides what may be read, parsed, or disclosed:
 - Files with no supported grammar are admitted metadata-only with the reason
   `UnsupportedLanguage`; the path stays searchable.
 - Secret-bearing content fails closed to metadata-only under a versioned
-  detector and is withheld from responses. Dotenv files are subject to it like
-  any other file.
+  detector and is withheld from responses. Source files that merely name
+  credential identifiers without secret values are admitted normally; when a
+  file is withheld, every tool names the triggered rule class and 1-based line
+  numbers in `_meta["symforge/withheld"]` and text notices (never secret bytes).
+  Dotenv files are subject to the same gate as any other file.
 
 Opt-in policies, both off by default: `SYMFORGE_EXCLUDE_UNTRACKED` and
 `SYMFORGE_INDEX_GENERATED_OUTPUT`. See [[Environment-Setup-Scripts]].

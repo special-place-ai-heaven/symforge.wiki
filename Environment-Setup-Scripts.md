@@ -5,7 +5,7 @@
 > Most users do not need to set anything. Use it to look up what a `SYMFORGE_*`
 > variable does, to pin local-versus-daemon behavior, or to put explicit defaults
 > in a shell profile. Every variable below was checked against the source of the
-> 11.7.0 release; the last column names the file that reads it.
+> 12.0.0 release; the last column names the file that reads it.
 
 SymForge is local-first. Nothing leaves the machine.
 
@@ -13,16 +13,18 @@ SymForge is local-first. Nothing leaves the machine.
 
 Workspace state lives under `.symforge/` in the project: the index snapshot
 (`index.bin`) and its quarantine directory, pre-write `tee/` copies, idempotency
-records, and the optional `frecency.db` and `coupling.db`. The 11.7.0 server
+records, and the optional `frecency.db` and `coupling.db`. The 12.0.0 server
 records no analytics and never creates `analytics.db`; `symforge analytics`
 only inspects one that already exists.
 
 Home-level state lives under `SYMFORGE_HOME` (default `~/.symforge`): daemon
-runtime records and token file, the project-config trust store, and the
-`bin/` directory used by npm-managed installs. `SYMFORGE_HOME` must be an
-absolute path; a relative value, or a directory that cannot be created, falls
-back to process-local coordination instead of a relative `.symforge` path.
-
+runtime records and token file, sidecar state, and the project-config trust
+store. npm-managed binaries live inside npm's own global prefix (`node_modules/`
+on Windows, `lib/node_modules/` on Linux), **not** under `~/.symforge/bin/`
+(`~/.symforge/bin/` is retired, and `symforge update` removes any leftover files
+there once harnesses are re-registered). `SYMFORGE_HOME` must be an absolute
+path; a relative value, or a directory that cannot be created, falls back to
+process-local coordination instead of a relative `.symforge` path.
 ## Variable reference
 
 Boolean variables accept `1`, `true`, `yes`, `on` (case-insensitive) unless the
@@ -32,8 +34,9 @@ Effect column says otherwise.
 
 | Variable | Default | Effect | Read in |
 |---|---|---|---|
-| `SYMFORGE_HOME` | `~/.symforge` | Home directory for the installed binary (`$SYMFORGE_HOME/bin`) and daemon metadata | `src/paths.rs`, `src/cli/update.rs` |
-| `SYMFORGE_SURFACE` | `full` | `compact` collapses `tools/list` to the 3-tool surface (`symforge`, `symforge_edit`, `status`); `meta` is a measurement surface; any other value is `full`. Case-insensitive. `symforge init` writes a `SYMFORGE_SURFACE` entry into the `env` block of the client config it registers, so check that block when the surface differs from your shell | `src/protocol/surface_probe.rs` |
+| `SYMFORGE_HOME` | `~/.symforge` | Home directory for daemon and sidecar runtime metadata, version registry, and trust store (retired `$SYMFORGE_HOME/bin` leftovers are cleaned up by `symforge update`) | `src/paths.rs`, `src/cli/update.rs` |
+| `SYMFORGE_SURFACE` | `full` | Selects the advertised MCP tool profile: `full` (40 tools), `code` (4 tools: `code_search`, `code_execute`, `symforge_edit`, `status`), `core` (13 advertised tools; unlisted full-surface tools stay callable), `compact` (3 tools: `symforge`, `symforge_edit`, `status`), or `meta` (measurement surface); any other value falls back to `full`. Case-insensitive. Overridden by `symforge serve --surface` and by `SYMFORGE_TOOLS`. `symforge init` writes `SYMFORGE_SURFACE` into the `env` block of the client config it registers, so check that block when the surface differs from your shell | `src/protocol/surface_probe.rs`, `src/stel/surface.rs` |
+| `SYMFORGE_TOOLS` | unset (all profile tools) | Per-process tool allow-list filtering the 40-tool `full` surface: comma-separated tool names or topic groups (`read`, `edit`, `knowledge`, `impact`, `service`). Calls and resources outside the allow-list are refused at dispatch. Overridden by `symforge serve --tools`. Conflicts with `SYMFORGE_SURFACE` values `code`, `core`, `compact`, and `meta` (`SYMFORGE_TOOLS` wins and reports the conflict in `status`) | `src/stel/surface.rs`, `src/protocol/surface_probe.rs` |
 | `SYMFORGE_NO_DAEMON` | unset (daemon used) | Any value other than empty or `0` forces local in-process mode instead of daemon routing. `false` and `no` also disable the daemon; to re-enable it, unset the variable or set `0`. `symforge init` writes `SYMFORGE_NO_DAEMON=1` into the Codex entry on Linux | `src/cli/entry.rs` |
 | `SYMFORGE_DAEMON_AUTH_TOKEN` | generated | Bearer token the daemon always requires on its project, session, tool, and sidecar routes. Unset, the daemon generates a random token at start and writes it to an OS-tagged token file under the control directory (owner-only on Unix); clients read this variable first, then that file. `/health` stays unauthenticated and reports only whether auth is required | `src/daemon.rs` |
 | `SYMFORGE_DAEMON_BIND` | `127.0.0.1` | Host the daemon binds (the port is ephemeral). An empty value is an error; a non-loopback host is rejected unless `SYMFORGE_DAEMON_ALLOW_NON_LOOPBACK` is set | `src/daemon.rs` |
@@ -265,6 +268,19 @@ Examples use Bash. In PowerShell write `$env:NAME = "value"`; in CMD
 export SYMFORGE_NO_DAEMON=1
 ```
 
+### Use Code Mode (4-tool surface)
+
+```bash
+export SYMFORGE_SURFACE=code
+```
+
+Exposes only `code_search`, `code_execute`, `symforge_edit`, and `status`
+(3,980 B `tools/list`, -94.0% schema overhead vs `full`). Clients registered by
+`symforge init` carry `SYMFORGE_SURFACE=full` (Claude Desktop: `compact`) in
+their config's `env` block, so set `"SYMFORGE_SURFACE": "code"` in that block (or
+run `symforge serve --surface code`) to switch an MCP client. See
+[Code Mode and CLI](Tool-Reference#code-mode-and-cli).
+
 ### Use the compact tool surface
 
 ```bash
@@ -341,7 +357,7 @@ export SYMFORGE_WORKTREE_AWARE=0
 
 ## Variables that do nothing
 
-These are not read by the 11.7.0 source. Setting them has no effect:
+These are not read by the 12.0.0 source. Setting them has no effect:
 
 - `SYMFORGE_ANALYTICS_DB_PATH`, `SYMFORGE_FRECENCY_DB_PATH`,
   `SYMFORGE_COUPLING_DB_PATH`: store locations follow the resolved project state

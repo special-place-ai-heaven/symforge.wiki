@@ -2,12 +2,11 @@
 
 Parameters, output shapes, and a worked call for every SymForge MCP tool, plus the resources, resource templates, and prompts that ship beside them.
 
-**Written against the schemas of the SymForge 11.7.0 binary** (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`); descriptions are paraphrased and examples curated. Counts are as of 11.7.0.
+**Written against the schemas of the SymForge 12.0.0 binary** (`tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`); descriptions are paraphrased and examples curated. Counts are as of 12.0.0.
 
 > **Use this page for**
 >
-> the exact parameters and output of a tool you already know you want. To pick a tool, start from [The tool surface](#the-tool-surface).
-
+> the exact parameters and output of a tool you already know you want. To pick a surface or tool, start from [The tool surface](#the-tool-surface) or [Code Mode and CLI](#code-mode-and-cli).
 ## Reading this page
 
 **Parameters.** `name`* is required. Types are JSON types (`integer`, `boolean`, `string`, `array`). A default appears only where the schema or its description states one. Every optional parameter may be omitted or `null`.
@@ -18,9 +17,8 @@ Parameters, output shapes, and a worked call for every SymForge MCP tool, plus t
 
 | Parameter | Meaning |
 |---|---|
-| `project` | Open-project ID or unique name. Omit for the active project. Local and embedded servers refuse a non-matching selector. Never a path |
-| `projects` | `search_symbols`, `search_text`, `search_files`, `find_references`, `search_knowledge`, `review_knowledge`: an array of project IDs/aliases, or `["*"]` for every open project. Exclusive with `project`; an empty array is rejected. Daemon only |
-| `estimate` | `true` returns a token-cost estimate instead of content. Present on the read, search, and trace tools |
+| `project` | Open-project ID or unique alias (`symforge serve --project ALIAS=PATH`). Omit for the active or single served project; required when `symforge serve` serves several repositories (except server-wide `status`, `health`, `health_compact`). Local and embedded single-repo servers refuse a non-matching selector. Never a path |
+| `projects` | `search_symbols`, `search_text`, `search_files`, `find_references`, `search_knowledge`, `review_knowledge`: an array of project IDs/aliases, or `["*"]` for every open project. Exclusive with `project`; an empty array is rejected. Supported on the shared daemon, and for `search_symbols`, `search_text`, `search_files`, and `find_references` on multi-repo `symforge serve` |
 | `max_tokens` | Response token budget. Output truncates at a line boundary; budget-limited output discloses actual versus requested tokens |
 | `force_refresh` | `get_file_context`, `get_file_content`, `get_symbol`: bypass the session cache. A repeat read on the same connection can return a cache notice carrying a `symforge_retrieve` hash instead of the bytes |
 | `dry_run` | Edit tools: validate and preview, write nothing |
@@ -46,11 +44,24 @@ Every response also carries MCP `_meta`:
 
 - `symforge/project_evidence`: `canonical_root`, `project_id`, `project_name`, `generation`, `index_state`, `index_files`, `index_symbols`, `load_source`. It lets a client verify which project and index generation answered.
 - `symforge/result_status` (tools that report it): `contract_version`, `outcome_class`, and for edits a `status` such as `dry_run_success`. `outcome_class` is one of `found`, `not_found`, `ambiguous`, `invalid_request`, `empty_result`, `internal_failure`. Prefer it to parsing the text when deciding whether a step succeeded.
-- `symforge/withheld`: present when content admission withheld a file; it carries the finding IDs that `secret_remediate` takes.
+- `symforge/withheld`: present when content admission withheld a file; it carries the rule class (`rule_id`), 1-based `line_start` / `line_end`, redacted `shape`, and finding IDs that `secret_remediate` takes (never secret bytes).
 
 ## The tool surface
 
-SymForge advertises **40 tools** over MCP `tools/list` as of 11.7.0. Forty-one are registered; the forty-first is the compact-surface `symforge` facade, which the full profile filters out because `symforge_retrieve` is its full-surface equivalent. A client reporting 40 is correct.
+SymForge registers **43 tools** as of 12.0.0 (`33` in `tools.rs`, `7` in `edit_tools.rs`, `1` in `secret_remediate.rs`, and `2` in `code_mode_tools.rs`) and exposes four MCP surface profiles via `SYMFORGE_SURFACE` or `symforge serve --surface`:
+
+| Profile | Advertised tools | `tools/list` size | Dispatch & resource behavior |
+|---|---|---|---|
+| `full` (default) | **40** | ~66.2 KB (~16.5k tokens) | Filters out `symforge`, `code_search`, and `code_execute`. Serves 6 static resources, 4 resource templates, and 8 prompts |
+| `core` (`SYMFORGE_SURFACE=core`) | **13** | ~28.2 KB | Lists `status`, `get_repo_map`, `get_file_context`, `get_file_content`, `search_text`, `search_symbols`, `get_symbol`, `find_references`, `replace_symbol_body`, `edit_within_symbol`, `batch_edit`, `index_folder`, `symforge_retrieve`. Unlisted full-surface tools stay callable by name. Serves 6 resources, 4 templates, 8 prompts |
+| `code` (`SYMFORGE_SURFACE=code`) | **4** | 3,980 B (~995 tokens, −94.0% vs `full`) | Lists `code_search`, `code_execute`, `symforge_edit`, `status`. Rejects calls to any other tool at dispatch. Serves 2 static resources (`symforge://tools/catalog`, `symforge://glossary`), 0 resource templates, and 8 prompts. See [Code Mode and CLI](#code-mode-and-cli) |
+| `compact` (`SYMFORGE_SURFACE=compact`) | **3** | ~4.55 KB (pinned ≤ 5,000 B) | Lists `symforge`, `symforge_edit`, `status`. Rejects calls to any other tool at dispatch. Serves 6 resources, 4 templates, 8 prompts. See [Compact surface](#compact-surface) |
+| `code` (`SYMFORGE_SURFACE=code`) | **4** | 3,980 B (~995 tokens, -94.0% vs `full`) | Lists `code_search`, `code_execute`, `symforge_edit`, `status`. Rejects calls to any other tool at dispatch. Serves 2 static resources (`symforge://tools/catalog`, `symforge://glossary`), 0 resource templates, and 8 prompts. See [Code Mode and CLI](#code-mode-and-cli) |
+**Per-process allow-lists (`SYMFORGE_TOOLS` / `symforge serve --tools`).** An operator can filter the 40 full-surface tools with comma-separated tool names or topic groups (`read`, `edit`, `knowledge`, `impact`, `service`). Calls and resources outside the allow-list are refused at dispatch. Setting `SYMFORGE_TOOLS` overrides `SYMFORGE_SURFACE` (`core`, `code`, `compact`, `meta`) and reports the conflict in `status`. Topic groups cut context cost rather than capability boundaries (`index_folder` and `secret_remediate` live in `service`, and `curate_knowledge` lives in `knowledge`).
+
+**Multi-repository `symforge serve --project ALIAS=PATH`.** Repeating `--project ALIAS=PATH` mounts several fixed, non-overlapping repositories on one HTTP server. Calls and resource URIs (`?project=ALIAS`) select a repository by alias; `index_folder` is refused unless `--allow-index-folder` was passed (allowed only with at most one `--project`), and prompts are omitted when serving more than one repository.
+
+Full-surface tools by workflow group (40 tools):
 
 | Group | Tools |
 |---|---|
@@ -62,9 +73,72 @@ SymForge advertises **40 tools** over MCP `tools/list` as of 11.7.0. Forty-one a
 | **Edit** | `edit_plan` · `replace_symbol_body` · `edit_within_symbol` · `insert_symbol` · `delete_symbol` · `batch_edit` · `batch_insert` · `batch_rename` · `symforge_edit` · `secret_remediate` |
 | **Index** | `index_folder` · `checkpoint_now` |
 
+## Code Mode and CLI
+
+V12 adds **Code Mode**: an in-process, zero-egress Python 3.14-subset sandbox powered by pure-Rust `monty` (`src/codemode/`), available both as a 4-tool MCP surface (`SYMFORGE_SURFACE=code` or `symforge serve --surface code`) and as zero-schema shell CLI commands (`symforge code` and `symforge q`).
+
+Instead of paying ~16.5k tokens of upfront tool schemas and burning one full-context model round trip per step (`search_symbols` -> `find_references` -> `get_symbol`), the agent inspects typed stubs on demand and chains discovery, filtering, and targeted body reads inside one stateless script.
+
+### MCP surface (`SYMFORGE_SURFACE=code`)
+
+Advertises **4 tools** (`3,980 B` `tools/list`, ~995 tokens), **2 static resources** (`symforge://tools/catalog`, `symforge://glossary`), **0 resource templates**, and **8 prompts**. Any `tools/call` naming a tool outside these four is refused at dispatch with `invalid_request`.
+
+| Tool | Purpose | Parameters |
+|---|---|---|
+| `code_search` | Discover Python read functions and `TypedDict` return types. Omit `query` for a 1-line signature index of all 15 functions | `query` (optional topic or function name), `limit` (integer, default 5 when `query` is set) |
+| `code_execute` | Execute one stateless Python 3.14-subset script chaining read-only index queries; returns the final expression as JSON | `code`* (non-empty Python script), `project` (optional open-project ID/alias), `timeout_ms` (integer, default `10000`, clamped `1..=30000`) |
+| `symforge_edit` | Structural single-symbol edit facade (preview by default, `apply: true` to write) | Same schema as [`symforge_edit`](#symforge_edit) |
+| `status` | Index health and trust-envelope summary | Same schema as [`status`](#status) |
+
+```json
+{
+  "code": "refs = find_references(name=\"check_token\", kind=\"call\")\ntargets = [{\"path\": r[\"path\"], \"name\": r[\"enclosing_symbol\"]} for r in refs[:3] if r[\"enclosing_symbol\"]]\n{\"call_count\": len(refs), \"callers\": get_symbol(targets=targets)}"
+}
+```
+
+### The 15 `CodeReadOp` functions
+
+Every host function inside `code_execute` and `symforge code run` is **read-only** and **keyword-only** (`fn(key=value)`; positional arguments raise `TypeError`). Mutating operations cannot be represented in `CodeReadOp`.
+
+| Function | Returns | Purpose |
+|---|---|---|
+| `search_symbols` | `list[SymbolHit]` | Find symbols by `query`, `kind`, `path_prefix`, `language`, `limit`, `include_tests` (discovery: never bumps frecency) |
+| `get_symbol` | `list[SymbolBody]` | Read exact symbol source bodies (`path` + `name`, or batch `targets=[...]`) |
+| `find_references` | `list[RefHit]` | Call sites, imports, type usages, or trait implementations (`name`, `kind`, `path`, `symbol_kind`, `symbol_line`, `mode`, `limit`) |
+| `find_dependents` | `list[DependentHit]` | Files that import or depend on `path` (`name`, `limit`) |
+| `file_context` | `FileContextOut` | File outline, imports, and consumers (`path`, `sections`, `include_tests`, `max_tokens`) |
+| `file_content` | `FileContentOut` | Exact UTF-8 lines or slices (`path`, `start_line`, `end_line`, `around_symbol`, `show_line_numbers`, `max_tokens`) |
+| `search_text` | `list[TextHit]` | Literal, `regex`, or `structural` AST search (`query`, `path_prefix`, `language`, `include_tests`, `case_sensitive`, `limit`; never bumps frecency) |
+| `search_files` | `list[FileHit]` | Ranked file path lookup (`query`, `path_prefix`, `limit`, `resolve`; never bumps frecency) |
+| `repo_map` | `RepoMapOut` | Directory and symbol layout (`path`, `detail`, `depth`, `max_files`; never bumps frecency) |
+| `symbol_context` | `SymbolContextOut` | Symbol body, callers, callees, type usages, and optional `bundle=True` type definitions |
+| `inspect_match` | `InspectMatchOut` | Enclosing symbol, parent chain, and siblings around `path` + 1-based `line` (`context`) |
+| `what_changed` | `WhatChangedOut` | Changed files by `uncommitted`, `git_ref`, or `since`, with optional `include_symbol_diff` |
+| `diff_symbols` | `DiffSymbolsOut` | Added, removed, and modified symbols between `base` and `target` (`path_prefix`) |
+| `detect_impact` | `DetectImpactOut` | Call-graph blast radius from git and working-tree symbol changes (`base_branch`, `depth`, `paths`) |
+| `search_knowledge` | `SearchKnowledgeOut` | Admitted Markdown and doc evidence with authority metadata (`query`, `path_prefix`, `authority_scope`, `limit`, `include_archived`) |
+
+### Sandbox isolation, bounds, and admission
+
+- **Zero egress.** `monty` runs a pure-Rust Python 3.14 subset (`for`/`if`/`while`, comprehensions, `def`, slicing, `json`, `re`, `math`) with **no filesystem, network, environment, or subprocess access**. `open(...)` or `import os; os.listdir('.')` fails immediately with `PermissionError` / `ModuleNotFoundError`.
+- **Resource bounds (`CodeModeLimits`).** Default `10s` feed duration (hard ceiling `30s`), `64 MiB` heap memory (ceiling `256 MiB`), recursion depth `150` (ceiling `200`), `64` host calls (ceiling `256`), and `16,000` inline UTF-8 output characters (ceiling `256 Ki` chars).
+- **Spill-file truncation.** On the CLI and local stdio MCP (`allow_spill_files = true`), outputs exceeding `max_output_chars` truncate cleanly inline and write the full lossless JSON payload to a local temp file named in `spill_path` (with `truncated: true` and `total_bytes`). On shared HTTP `symforge serve`, `allow_spill_files` is `false` so remote calls never write temp files on the host.
+- **Admission and daemon routing.** Discovery functions never bump frecency. Every file or symbol read still passes through `admit_disk_read` and withholds secret-bearing files. When attached to the shared daemon, queries execute over `/v1/sessions/{id}/code-query`, preserving `ProjectEvidence` receipts on `_meta`; otherwise they fall back to a read-only local `LiveIndex`.
+
+### Non-MCP CLI (`symforge code` and `symforge q`)
+
+Shell-capable coding agents (Claude Code, Codex, OMP) can skip MCP schemas entirely and call the same read engine from the shell. Install the companion skill with `symforge init --code-skill` (or `--skill-only`; see [[Install-and-Client-Setup]]).
+
+- `symforge code stubs [QUERY] [--limit N]`: print the 1-line signature index of all 15 functions, or full `TypedDict` definitions and docstrings matching `QUERY`.
+- `symforge code idioms`: print concise one-turn chaining patterns and Monty subset rules.
+- `symforge code run (-c <CODE> | <FILE> | -)`: execute a Python script (`--root <PATH>`, `--project <ID>`, `--timeout-ms <MS>`, `--max-calls <N>`, `--max-output-chars <N>`). On Windows, prefer stdin (`symforge code run -`) or a script file for multi-line scripts, because npm's `symforge.cmd` batch shim truncates raw newlines inside `-c`.
+- `symforge q <OP> [ARGS_JSON] [-a KEY=VALUE ...] [--args-file <PATH>] [--root <PATH>] [--project <ID>]` (alias `symforge query`): single-shot structured query without Python overhead. `-a key=val` parses JSON numbers, booleans, arrays, and objects or falls back to a plain string for quote-free PowerShell, `cmd.exe`, and bash calls. Also accepts MCP aliases `get_file_context`, `get_file_content`, `get_repo_map`, and `get_symbol_context`.
+
+Both `symforge code run` and `symforge q` emit pure single-line JSON on `stdout`, keep `stderr` empty on structured errors, and exit with code **`1`** whenever `"status": "error"` so shell pipelines and `set -e` never mask failures.
+
 ## Orient
 
-**Output shape.** Plain text. `health` and `health_compact` print `Key: value` lines (index status and counts, watcher, admission tiers, runtime identity, sidecar, git-temporal, capabilities, knowledge, curation). `status` prints a `stel status` block (surface, version, wired layers, project root, index readiness). `get_repo_map` prints index counts, a per-directory table, a completeness line, and a repository-knowledge section. These tools do not carry the per-answer trust header; `get_repo_map` states its own completeness (the map is ranked and truncated, so absence from it is not absence from the repo).
+**Output shape.** Plain text. `health` and `health_compact` print `Key: value` lines (index status and counts, watcher, admission tiers, runtime identity, sidecar, git-temporal, capabilities, knowledge, curation). `status` prints a `stel status` block (surface, version, wired layers, project root, index readiness). `get_repo_map` prints index counts, a per-directory table, a completeness line, and an opt-in repository-knowledge section (`include_knowledge=true`). These tools do not carry the per-answer trust header; `get_repo_map` states its own completeness (the map is ranked and truncated, so absence from it is not absence from the repo).
 
 ### `health`
 
@@ -92,7 +166,7 @@ Trust-envelope and index-health summary. Parameters: `detail` (`compact` | `full
 
 ### `get_repo_map`
 
-Orient in an unfamiliar repository. Parameters: `detail` (`compact` default, about 500 tokens; `full` for every-file outlines; `tree` for a browsable tree with per-file stats), `depth` (integer, tree only, default 2, max 5), `path` (tree subtree, default root), `max_files` (full only, default 200).
+Orient in an unfamiliar repository. Parameters: `detail` (`compact` default, typically 1-2k tokens; `full` for every-file outlines; `tree` for a browsable tree with per-file stats), `depth` (integer, compact or tree, default 2, max 5), `path` (subtree, default root), `max_files` (full only, default 200), `include_knowledge` (boolean, default false; appends repository knowledge digests).
 
 ```json
 { "detail": "tree", "path": "src", "depth": 2 }
@@ -160,7 +234,7 @@ Exact raw content, for docs, config, and whitespace. Select with one of: `start_
 
 ### `get_symbol`
 
-Full source and docs of one symbol, or several in one call. Parameters: `name` and `path` (`path` optional: a name alone resolves by exact index search), `kind`, `symbol_line`, `targets` (array of `{path, name, kind, symbol_line}` or `{path, start_byte, end_byte}`; batch mode, ignores `name` / `path`), `max_tokens` (about 1,000 when unset).
+Full source and docs of one symbol, or several in one call. Parameters: `name` and `path` (`path` optional: a name alone resolves by exact index search), `kind`, `symbol_line`, `line_numbers` (boolean; prefix body lines with `N: `, default on for bodies over 20 lines), `targets` (array of `{path, name, kind, symbol_line}` or `{path, start_byte, end_byte}`; batch mode, refused with `name` / `path`), `max_tokens` (about 1,000 when unset).
 
 ```json
 { "path": "src/auth.rs", "name": "check_token" }
@@ -196,7 +270,7 @@ Find functions and types by name. Omit `query` and pass `kind` or `path_prefix` 
 
 ### `search_text`
 
-Code-scoped text search with enclosing-symbol context. Tests and `#[cfg(test)]` modules are excluded unless `include_tests=true` (a hint reports how many were suppressed). Parameters: `query`, `terms` (array, OR semantics), `regex` (regex defaults to case-sensitive), `structural` (ast-grep pattern; see [Structural search](#structural-search)), `case_sensitive`, `whole_word` (literal only), `group_by` (`file` default, `symbol`, `usage`, `names`), `follow_refs` and `follow_refs_limit` (default 3; callers of each enclosing symbol), `ranked`, `context`, `glob`, `exclude_glob`, `path_prefix`, `language`, `limit` (default 50), `max_per_file` (default 5), plus the `include_*` switches.
+Code-scoped text search with enclosing-symbol context. Tests and `#[cfg(test)]` modules are excluded unless `include_tests=true` (a hint reports how many were suppressed). Parameters: `query`, `terms` (array, OR semantics), `regex` (regex defaults to case-sensitive), `structural` (ast-grep pattern; see [Structural search](#structural-search)), `case_sensitive`, `whole_word` (literal only), `group_by` (`file` default, `symbol`, `usage`, `names`, or `count` for exact per-file counts plus total), `include_body` (with `group_by="symbol"`, inline enclosing symbol bodies up to budget), `follow_refs` and `follow_refs_limit` (default 3; callers of each enclosing symbol), `ranked`, `context`, `glob`, `exclude_glob`, `path_prefix`, `language`, `limit` (default 50), `max_per_file` (default 5), plus the `include_*` switches.
 
 ```json
 { "query": "check_token", "group_by": "symbol", "follow_refs": true }
@@ -425,7 +499,7 @@ Write the in-memory index to `.symforge/index.bin` now, using the same atomic sn
 
 ## Resources
 
-Six static resources, all `text/markdown`, as of 11.7.0. `resources/read` returns the same text the matching tool would.
+Six static resources on `full`, `core`, and `compact` (`symforge://tools/catalog` and `symforge://glossary` only on `code`), all `text/markdown`, as of 12.0.0. `resources/read` returns the same text the matching tool would.
 
 | URI | Returns |
 |---|---|
@@ -438,7 +512,7 @@ Six static resources, all `text/markdown`, as of 11.7.0. `resources/read` return
 
 ## Resource templates
 
-Four templates, all `text/markdown`. Parameters are query-string variables; omit the ones you do not need.
+Four templates on `full`, `core`, and `compact` (none advertised on `code`), all `text/markdown`. Parameters are query-string variables; omit the ones you do not need.
 
 | URI template | Parameters | Returns |
 |---|---|---|
@@ -449,7 +523,7 @@ Four templates, all `text/markdown`. Parameters are query-string variables; omit
 
 ## Prompts
 
-Eight prompts as of 11.7.0. Each returns one user message of procedure-oriented instructions naming the SymForge tools to call next, with the project name filled in. On the compact surface the message maps each step onto `symforge` / `symforge_edit` / `status`.
+Eight prompts as of 12.0.0 (omitted when `symforge serve` serves multiple `--project` repositories). Each returns one user message of procedure-oriented instructions naming the SymForge tools to call next, with the project name filled in. On the compact surface the message maps each step onto `symforge` / `symforge_edit` / `status`.
 
 | Prompt | Arguments | Purpose |
 |---|---|---|
@@ -466,12 +540,12 @@ Eight prompts as of 11.7.0. Each returns one user message of procedure-oriented 
 
 ## Protocol
 
-SymForge is built on rmcp 3.5.0, vendored with a lifecycle patch, and speaks MCP over **stdio** and over **Streamable HTTP** (`symforge serve`, default `127.0.0.1:8787`, MCP at `/mcp`, operator dashboard at `/admin`).
+SymForge is built on `rmcp 3.10.0`, vendored with a lifecycle patch (`vendor/rmcp/SYMFORGE-PATCH.md`), and speaks MCP over **stdio** and over **Streamable HTTP** (`symforge serve`, default `[IP_ADDRESS]:8787`, MCP at `/mcp`, operator dashboard at `/admin`).
 
 - **Revisions.** MCP **2026-07-28** is served alongside every legacy revision back to 2024-11-05 (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25, 2026-07-28). The advertised set is a frozen allow-list in `supported_protocol_versions()`, so protocol exposure changes only by deliberate edit, never by a dependency bump. Revision 2026-07-28 has no `initialize` handshake. An `initialize` that names 2026-07-28 is answered with `2025-11-25`: rmcp echoes a requested version only when it has a handshake, otherwise it falls back to the server's own version, which SymForge leaves at rmcp's default 2026-07-28 and which also has no handshake, so it picks the newest allow-listed version that has one. `tests/rmcp3_protocol.rs` pins this.
 - **Caching.** Static list surfaces carry SEP-2549 cache hints (one hour, `Public`). `resources/read` is pinned uncacheable and `Private`.
-- **Mixed-surface deployments.** The `Public` hint on `tools/list` assumes one surface configuration per HTTP origin. If you front a full-surface and a compact-surface SymForge under a single origin, do not let them share a public cache: full-surface tool schemas would leak to compact-deployment clients. The dispatch gate still blocks those calls; it does not undo the schema disclosure.
-- **Vendored lifecycle patch.** It lets discover-then-initialize sessions skip per-request `_meta`. It lives in the repository's `[patch]` section, which crates.io installs ignore, so a `cargo install` build keeps the unpatched behavior until upstream ships the fix.
+- **Mixed-surface deployments.** The `Public` hint on `tools/list` assumes one surface configuration per HTTP origin. If you front SymForge instances with different `SYMFORGE_SURFACE` or `SYMFORGE_TOOLS` settings under a single origin, do not let them share a public cache: one surface's tool schemas would leak to another's clients. The dispatch gate still blocks unauthorized calls; it does not undo the schema disclosure.
+- **Vendored lifecycle patch.** Upstream `rmcp` 3.5.1+ handles `server/discover` -> `initialize` natively; the 3.10.0 patch in `vendor/rmcp` ignores pre-lifecycle client notifications (`notifications/cancelled` after a timed-out `discover`), clears `Peer::inline_protocol_version` when `initialize` follows a `2026-07-28` `_meta` opener, records the negotiated protocol version on `initialize`, and keeps `build.rs` from touching the host git repo. It lives in `[patch.crates-io]`, which crates.io installs (`cargo install symforge`) ignore; npm binaries, GitHub Release binaries, and git-checkout builds carry it.
 
 ## Compact surface
 

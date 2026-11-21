@@ -3,7 +3,7 @@
 SymForge is a product *and* a library. This page is for the second case: a Rust
 application that wants SymForge's indexing, search, editing and git core
 **in-process**, with no MCP transport and no subprocess. Everything here is true
-as of 11.7.0.
+as of 12.0.0.
 
 ## When to embed
 
@@ -16,13 +16,14 @@ as of 11.7.0.
 ## Build and dependency
 
 ```toml
-symforge = { version = "11", default-features = false, features = ["embed"] }
+symforge = { version = "12", default-features = false, features = ["embed"] }
 ```
 
 `default-features = false` drops the `server` feature, which is the default. That
-is not cosmetic: the daemon, sidecar, protocol server, CLI, watcher, analytics and
-version registry are not compiled, and neither are their dependencies (`rmcp`,
-`axum`, `clap`, `reqwest`, `socket2`, `notify`, `tracing-subscriber`, `tokio/net`).
+is not cosmetic: the daemon, sidecar, protocol server, Code Mode sandbox, CLI,
+watcher, analytics and version registry are not compiled, and neither are their
+dependencies (`rmcp`, `axum`, `clap`, `reqwest`, `socket2`, `notify`, `monty`,
+`monty-types`, `tracing-subscriber`, `tokio/net`).
 Server modules live under `#[cfg(feature = "server")]`, so server-side breakage
 structurally cannot reach an embedder. The `embed` feature itself adds
 `libgit2-sys`.
@@ -34,15 +35,18 @@ structurally cannot reach an embedder. The `embed` feature itself adds
 | `__test-internals` | Not supported. A repo-internal test door; never enable it downstream. |
 
 `symforge::embed` and `symforge::server_api` are the only public doors. The
-toolchain is pinned to Rust 1.96 (`rust-toolchain.toml`), edition 2024.
+toolchain is pinned to Rust 1.100.0 (`rust-toolchain.toml`), edition 2024.
 
 CI builds the engine-only cell on every PR for glibc and for musl
 (`x86_64-unknown-linux-musl`), runs clippy and the lib tests in that cell, and runs
 the integration test `tests/embed_bound_index.rs` with `--features embed`.
 
-The V11 cut was a breaking change to this facade. Depend on 11.x and open one
-handle; the V10 raw surface (`symforge::live_index`, raw search functions,
-snapshot loaders, `update_file_from_disk`, `remove_file`) is gone.
+V12's breaking cut is on the server and CLI Code Mode surface (`SYMFORGE_SURFACE=code`,
+`symforge code`, `symforge q`), while `symforge::embed` preserves the V11
+preventive lifecycle contract: depend on `"12"` and open one handle. The V10 raw
+surface (`symforge::live_index`, raw search functions, snapshot loaders,
+`update_file_from_disk`, `remove_file`) remains gone; migrating from 10.x still
+follows [`docs/migrations/v11-index-lifecycle.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/migrations/v11-index-lifecycle.md).
 
 ## Open a source
 
@@ -169,8 +173,8 @@ let info = symforge::embed::engine_info();
 // info.secret_policy_version, info.grammars
 ```
 
-`engine_info()` returns the crate version, the snapshot format version (10 as of
-11.7.0), the secret-policy version, and the lowercase name of every supported
+`engine_info()` returns the crate version, the snapshot format version (11 as of
+12.0.0), the secret-policy version, and the lowercase name of every supported
 grammar. All are compile-time constants: one call, no I/O. `EngineInfo` is
 `#[non_exhaustive]`.
 
@@ -405,11 +409,13 @@ one test kept ignored for them:
 
 Snapshot restore is engine-internal; you do not call a loader. A snapshot on disk
 may speed up re-proof but never confers authority by itself. The snapshot format is
-10 as of 11.7.0, and a snapshot from an older format is an untrusted seed: it
-never restores. A copy is kept under `.symforge/v11/quarantine/index-snapshots/`,
-and the first snapshot write moves the original out of `index.bin` into
-`.symforge/quarantine/index-snapshots/`, so a downgrade must restore one of those
-copies. See [[Runtime-Model]] for the lifecycle.
+11 as of 12.0.0 (SHA-256 checksum over every serialized snapshot field plus the
+secret-dismissal store digest), and any snapshot below format 11 is refused before
+full decode. A V10 format-7 snapshot is preserved as an untrusted seed: a copy is
+kept under `.symforge/v11/quarantine/index-snapshots/`, and the first snapshot
+write moves the original out of `index.bin` into
+`.symforge/quarantine/index-snapshots/`, so a downgrade to 10.x must restore one
+of those copies. See [[Runtime-Model]] for the lifecycle.
 
 ## Server integrators: `server_api`
 

@@ -13,29 +13,39 @@ exhaustively, it says so.
 This wiki holds the full detail behind the repository README. The README is the
 short read; each of its topics links here.
 
-## Snapshot as of 11.7.0
+## Snapshot as of 12.0.0
 
-Counts that move between releases are as of 11.7.0.
+Counts that move between releases are as of 12.0.0.
 
-- **Tools.** 40 advertised on the default full surface; 41 are registered. The
-  forty-first is the compact-only `symforge` facade, which the full profile
-  filters out because `symforge_retrieve` is its full-surface equivalent. A
-  client reporting 40 is correct. `SYMFORGE_SURFACE=compact` exposes three tools:
-  `symforge`, `symforge_edit`, `status`.
-- **Resources and prompts.** Six resources, four resource templates, eight
-  prompts (including `symforge-admin`).
-- **Protocol.** MCP 2026-07-28 plus every legacy revision back to 2024-11-05, from
-  a frozen allow-list. Transports: stdio, and Streamable HTTP via `symforge serve`.
+- **Tools.** 43 registered; **40** advertised on the default `full` surface.
+  `SYMFORGE_SURFACE=core` advertises **13** while leaving unlisted full-surface
+  tools callable; `SYMFORGE_SURFACE=code` advertises **4** (`code_search`,
+  `code_execute`, `symforge_edit`, `status`; 3,980 B `tools/list`, -94.0% schema
+  overhead vs `full`); `SYMFORGE_SURFACE=compact` advertises **3** (`symforge`,
+  `symforge_edit`, `status`). Shell-capable agents also have zero-schema CLI
+  lanes: `symforge code {stubs,idioms,run}` and `symforge q`.
+- **Resources and prompts.** Six static resources, four resource templates, eight
+  prompts (including `symforge-admin`). On `SYMFORGE_SURFACE=code`, two static
+  resources (`symforge://tools/catalog` and `symforge://glossary`), zero
+  resource templates, and all eight prompts are served.
+- **Protocol.** `rmcp 3.10.0` (vendored lifecycle patch). MCP 2026-07-28 plus
+  every legacy revision back to 2024-11-05, from a frozen allow-list.
+  Transports: stdio, and Streamable HTTP via `symforge serve`.
 - **Parsing.** 19 tree-sitter grammars plus 6 text and config parsers.
-- **Platforms.** Windows x64, Linux x64, macOS arm64, macOS x64. npm needs Node 18+;
-  there is no postinstall step.
+- **Platforms.** Prebuilt npm packages ship for **Windows x64**
+  (`symforge-windows-x64`) and **Linux x64** (`symforge-linux-x64`); npm needs
+  Node 18+ and runs no postinstall step. macOS and other targets build from
+  source with Cargo.
 - **Clients.** `symforge init` defaults to `--client all` and knows 13: claude,
   claude-desktop, codex, gemini, grok, kilo-code, cursor, omp, cline, roo, vscode,
   copilot, continue. kilo-code, roo, vscode and continue are workspace-local.
-- **Snapshots.** Snapshot format 10.
+  `symforge init --code-skill` (and `--skill-only`) writes `symforge-code/SKILL.md`
+  for Claude Code, Codex, and Oh My Pi (`omp`).
+- **Snapshots.** Snapshot format 11 (SHA-256 checksum covering every serialized
+  snapshot field plus the secret-dismissal store digest).
 - **Embedding.** The engine compiles without the server behind `symforge::embed`;
   `symforge::embed::parity` serves every MCP tool, resource and prompt natively.
-- **Toolchain.** Rust 1.96.0, edition 2024.
+- **Toolchain.** Rust 1.100.0, edition 2024.
 
 ## Why SymForge
 
@@ -81,8 +91,8 @@ on [[Benchmarks-and-Token-Savings]].
 
 Local state lives under `.symforge/` in the workspace: the index snapshot and its
 quarantine directory, pre-write `tee/` copies, idempotency records, and the
-optional frecency and coupling databases. The 11.7.0 server records no
-analytics and creates no analytics database. Nothing leaves the machine.
+optional frecency and coupling databases. The 12.0.0 server records no
+analytics and creates no `analytics.db`. Nothing leaves the machine.
 
 ## README and wiki
 
@@ -96,7 +106,7 @@ analytics and creates no analytics database. Nothing leaves the machine.
 | Measurements | A link | [[Benchmarks-and-Token-Savings]] |
 
 Claims on these pages are traced to source on the `main` branch and written for
-11.7.0. Where a number is measured, the page names the file that records it, the
+12.0.0. Where a number is measured, the page names the file that records it, the
 version, and the date. A page that cannot cite a measurement does not state one.
 
 ## Page guide

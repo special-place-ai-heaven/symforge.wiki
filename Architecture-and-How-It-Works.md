@@ -34,17 +34,18 @@ flowchart TD
 
     subgraph Clients["Clients"]
         MCP["MCP clients\nClaude · Codex · Gemini\nCursor · Grok · Kilo"]
+        CLI["Shell agents\nsymforge code / symforge q"]
         LIB["Embedding platforms\nsymforge::embed, no MCP"]
     end
 
-    subgraph Surfaces["Server surfaces"]
+    subgraph Surfaces["Server + CLI surfaces"]
         STDIO["stdio MCP server"]
         HTTP["symforge serve\nStreamable HTTP\n/mcp + /admin"]
-        DAEMON["optional shared daemon\nloopback, token auth"]
+        DAEMON["optional shared daemon\nloopback, token auth\n/v1/sessions/{id}/code-query"]
     end
 
     subgraph Startup["Index startup"]
-        SNAP["format-10 snapshot\nor untrusted older seed"]
+        SNAP["format-11 snapshot\nor untrusted older seed"]
         SCOUT["metadata-first scout\none disposition per file"]
         PARSE["tree-sitter, 19 grammars\n+ 6 text/config parsers"]
         KNOW["knowledge lane\ndocs, specs, safe configs"]
@@ -58,7 +59,8 @@ flowchart TD
     end
 
     subgraph Lanes["Answer + write lanes"]
-        TOOLS["40 advertised tools\nresources + prompts\ntrust envelopes"]
+        TOOLS["43 registered tools\nfull 40 · core 13 · code 4 · compact 3\ntrust envelopes"]
+        CODEMODE["Code Mode sandbox\nMonty Python 3.14 subset\n15 typed read ops, zero egress"]
         GATE["read_gate\nadmit_disk_read"]
         EDITS["structural edit engine"]
     end
@@ -66,6 +68,8 @@ flowchart TD
     MCP --> STDIO
     MCP --> HTTP
     STDIO --> DAEMON
+    CLI --> DAEMON
+    CLI --> CODEMODE
     DAEMON --> IDX
     HTTP --> IDX
     STDIO --> IDX
@@ -79,6 +83,9 @@ flowchart TD
     IDX --> SNAP
 
     IDX --> TOOLS
+    IDX --> CODEMODE
+    TOOLS --> CODEMODE
+    CODEMODE --> GATE
     TOOLS --> GATE
     TOOLS --> EDITS
     EDITS --> IDX
@@ -105,12 +112,19 @@ can. Two consequences matter most:
 | Shared daemon | Started automatically by the stdio server, or `symforge daemon` | One index shared by several sessions; loopback-only by default, bearer token always required (generated when none is configured) |
 | Operator server | `symforge serve` | Streamable HTTP at `/mcp`, operator dashboard at `/admin`, default `127.0.0.1:8787` |
 | Embedded engine | `symforge::embed` in-process | No MCP, no server modules in the build. See [[Embedding-the-Engine]] |
+| Non-MCP CLI query lanes | `symforge code {stubs,idioms,run}` and `symforge q` | Zero upfront MCP schema tokens; pure single-line JSON on `stdout`, attaches to a warm daemon or opens a read-only local index |
 
-All three server surfaces run the same tool, resource, and prompt handlers: 40
-advertised tools on the default full surface (41 registered; the `symforge`
-facade is compact-only), 6 resources, 4 resource templates, and 8 prompts, as
-of 11.7.0. `SYMFORGE_SURFACE=compact` narrows `tools/list` to `symforge`,
-`symforge_edit`, and `status`. Tool parameters are on [[Tool-Reference]].
+All three MCP server surfaces run the same tool, resource, and prompt handlers.
+As of 12.0.0, **43 tools** are registered across four advertised profiles:
+`full` (default, **40** tools, 6 resources, 4 resource templates, 8 prompts),
+`core` (**13** advertised tools with unlisted full-surface tools still callable),
+`code` (**4** tools: `code_search`, `code_execute`, `symforge_edit`, `status`;
+3,980 B `tools/list`, 2 static resources, 0 templates, 8 prompts), and `compact`
+(**3** tools: `symforge`, `symforge_edit`, `status`). When `code_execute`,
+`symforge code run`, or `symforge q` runs over the shared daemon, each host read
+routes through `/v1/sessions/{id}/code-query`, preserving `ProjectEvidence`
+receipts on `_meta`. Tool parameters and Code Mode details are on
+[[Tool-Reference]].
 
 When the stdio server finds a project root it opens a daemon session for it,
 unless `SYMFORGE_NO_DAEMON` is set to something other than `0` or empty. If
@@ -119,29 +133,34 @@ details are in Serving modes on [[Runtime-Model]].
 
 ## Index startup
 
-The 11.x binary runs the **preventive index lifecycle**: incomplete
-observations cannot publish as current, candidates promote only when complete,
-and queries run under a lease. There is no switch back to V10 behavior.
+The 12.0.0 binary runs the **preventive index lifecycle** introduced in V11:
+incomplete observations cannot publish as current, candidates promote only when
+complete, and queries run under a lease. There is no switch back to V10
+behavior.
 
 1. **Bind a root.** `SYMFORGE_WORKSPACE_ROOT` wins when set and safe; otherwise
    the `.git` walk starts at `CLAUDE_PROJECT_DIR` (when Claude Code exports it)
    or the process working directory. Forbidden or overly broad roots are
    refused, and the server starts unbound. `index_folder` binds later.
 2. **Offer the snapshot.** `.symforge/index.bin` goes to one loader shared by
-   stdio, daemon, and serve. It restores only a format-10 snapshot whose secret
-   policy, project identity, source identity, and secret-dismissal digest all
-   match. Anything else returns nothing and the cold path runs. An older format
-   is copied as an untrusted seed under `.symforge/v11/` and left in place until
-   the first snapshot write moves it into `.symforge/quarantine/` (see Index
-   lifecycle (V11) on [[Runtime-Model]]); other mismatches are quarantined. When `index.bin` is missing,
-   a team artifact at `.symforge/index.bin.zst` is tried first.
+   stdio, daemon, and serve. It restores only a **format-11** snapshot whose
+   SHA-256 checksum, secret policy, project identity, source identity, and
+   secret-dismissal digest all match. Snapshots below format 11 are peeked from
+   the leading varint and refused before full decode, and the cold path runs. A
+   V10 format-7 snapshot is copied as an untrusted seed under `.symforge/v11/`
+   and left in place until the first snapshot write moves it into
+   `.symforge/quarantine/` (see Index lifecycle (V11) on [[Runtime-Model]]);
+   other mismatches are quarantined. When `index.bin` is missing, a team
+   artifact at `.symforge/index.bin.zst` is tried first.
 3. **Cold path: admission scout.** A metadata-first scout gives every in-scope
    file exactly one terminal disposition before anything is read. A
    multi-gigabyte model or dataset is cataloged by metadata and never read.
 4. **Content policy.** Admitted bytes cross a versioned secret detector.
-   Secret-bearing files fail closed to metadata-only and are withheld from every
-   response, snapshot, and log.
-5. **Parse.** Source files go through tree-sitter (19 grammars) and config and
+   Source files that merely name credential identifiers without secret values
+   are admitted normally; files carrying detected secrets fail closed to
+   metadata-only and are withheld from every response, snapshot, and log, with
+   the rule class and line numbers disclosed in text notices and
+   `_meta["symforge/withheld"]` (never secret bytes).
    text files through 6 dedicated parsers. See
    [[Supported-Languages-and-Config-Formats]].
 6. **Knowledge lane.** Docs, specs, plans, ADRs, and safe configs are indexed as
@@ -226,9 +245,11 @@ A file demoted to metadata-only reports a specific `SkipReason`: `SizeCeiling`,
 That list fixed a real defect: eleven unrelated dispositions used to collapse
 into `UnsupportedLanguage`, so a secret-detector verdict on valid TypeScript
 surfaced as a wrong claim about the file's language, and an I/O error looked
-like a missing grammar. `PolicyWithheld` is deliberately neutral about *which*
-rule fired. Withholding a reason and asserting a false one are not the same
-thing.
+like a missing grammar. In aggregate catalog counts `PolicyWithheld` stays
+neutral, while file-targeted refusals disclose the rule class and 1-based line
+numbers in the text notice and `_meta["symforge/withheld"]` without ever
+exposing secret bytes. Withholding content and asserting a false language
+reason are not the same thing.
 
 ## Trust envelopes
 
@@ -266,6 +287,7 @@ without parsing prose. Keys are defined in
 | `symforge/result_status` | `outcome_class`: `found`, `not_found`, `ambiguous`, `invalid_request`, `empty_result`, or `internal_failure` |
 | `symforge/project_evidence` | Which project served the call: id, name, canonical root, index generation, index state, load source, file and symbol counts |
 | `symforge/repeat_notice` | Present only when the repeat-call notice fires. See Repeat-call notice on [[Runtime-Model]] |
+| `symforge/withheld` | Present when content admission withheld a file: rule class, 1-based line range, redacted shape, and finding IDs accepted by `secret_remediate` (never secret bytes) |
 
 Reads set the MCP error flag only for `invalid_request` and
 `internal_failure`; an empty or not-found read is a successful query. Mutations
@@ -399,17 +421,25 @@ are gone. Parameter-level reference: [[Embedding-the-Engine]]. Migration crib:
 
 ## Protocol
 
-Built on rmcp 3.5.0, vendored with a lifecycle patch
-([vendor/rmcp/SYMFORGE-PATCH.md](https://github.com/special-place-ai-heaven/symforge/blob/main/vendor/rmcp/SYMFORGE-PATCH.md)):
-sessions that discover before they initialize no longer need per-request
-`_meta`. `supported_protocol_versions()` is a frozen allow-list (2024-11-05,
-2025-03-26, 2025-06-18, 2025-11-25, and 2026-07-28), so protocol exposure
-changes only by deliberate edit, never by a dependency bump.
+Built on `rmcp 3.10.0`, vendored with a small lifecycle patch
+([vendor/rmcp/SYMFORGE-PATCH.md](https://github.com/special-place-ai-heaven/symforge/blob/main/vendor/rmcp/SYMFORGE-PATCH.md)).
+Upstream 3.5.1+ handles `server/discover` followed by `initialize` natively; the
+vendored 3.10.0 patch fixes three remaining edge cases plus a build-script
+issue: pre-lifecycle client notifications (such as `notifications/cancelled`
+after a timed-out `discover`) are ignored instead of aborting the server, a
+successful `initialize` clears an `inline_protocol_version` latch set by an
+earlier `2026-07-28` `_meta` request, `initialize` records the negotiated
+protocol version rather than the requested one, and `build.rs` is neutered so
+building the dependency never rewrites the host repo's `core.hooksPath`.
+`supported_protocol_versions()` is a frozen allow-list (2024-11-05, 2025-03-26,
+2025-06-18, 2025-11-25, and 2026-07-28), so protocol exposure changes only by
+deliberate edit, never by a dependency bump.
 
 Static list surfaces (tools, prompts, resources, templates) carry SEP-2549 cache
 hints at 1 hour and `Public`; `resources/read` is pinned `ttl_ms=0` and
-`Private`. Because `tools/list` is `Public`, do not put a full-surface and a
-compact-surface SymForge behind one HTTP origin with a shared cache.
+`Private`. Because `tools/list` is `Public`, do not put SymForge instances with
+different `SYMFORGE_SURFACE` or `SYMFORGE_TOOLS` settings behind one HTTP origin
+with a shared cache.
 
 Binding from client roots (`bind_workspace_from_client_roots`) is on a deletion
 clock: when rmcp removes its deprecated Roots API, that path goes and clients
@@ -420,6 +450,7 @@ bind with `index_folder`.
 | Area | Role |
 |---|---|
 | `src/protocol/` | MCP surface: tool handlers, edit tools, prompts, resources, result metadata, formatting, the raw-read gate, the repeat-call tracker |
+| `src/codemode/` | Pure-Rust `monty` Python 3.14-subset zero-egress sandbox, 15 typed read operations, stub and idioms renderers, daemon/local read backends |
 | `src/index_lifecycle/` | V11 preventive lifecycle: authority, candidates, observer, verification, query leases, the embed handle |
 | `src/live_index/` | In-memory store, queries, search, snapshots and team artifacts, rank signals, knowledge bridge |
 | `src/knowledge/` | Content admission policy, secret detection and dismissals, knowledge classification and curation |

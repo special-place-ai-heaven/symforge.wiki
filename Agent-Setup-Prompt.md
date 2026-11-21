@@ -31,6 +31,7 @@ SymForge (an MCP server for symbol-aware code navigation and editing) is install
    - `symforge init` with no flag is `--client all`: it registers every user-level client whose config directory already exists and prints a `skipped:` line, naming the command that registers it, for each one it passes over. It never writes roo, vscode or continue and prints nothing for them.
    - kilo-code, roo, vscode and continue are workspace-local. Run `symforge init --client <name>` from the repository root I want to use. `all` never creates their project files.
    - `init` writes the absolute path of the binary it runs from, merges into the existing `symforge` entry only, and keeps every other server and every field I set. Do not duplicate entries and do not overwrite unrelated content. If `init` refuses ("temporary SymForge binary", an unparseable config, unexpected `args`), report the exact message and stop; do not work around it.
+   - Optional Code Mode skill: for shell-capable harnesses (`claude`, `codex`, `omp`), adding `--code-skill` (or `--code-skill --skill-only` for zero-MCP CLI setup) installs `symforge-code/SKILL.md` so you can chain read queries with `symforge code` and `symforge q`.
 
 4. Guidance. `init` already writes a SymForge guidance block between `<!-- SYMFORGE START -->` and `<!-- SYMFORGE END -->` markers in `~/.claude/CLAUDE.md` (Claude Code), `~/.codex/AGENTS.md` (Codex), `~/.gemini/GEMINI.md` (Gemini CLI) and `.kilocode/rules/symforge.md` (Kilo Code). Clients without a rules file written by `init` (Cursor, Cline, Roo, VS Code, Continue, Grok, Oh My Pi) get no guidance: for those, add the rule block below to the instruction file that client already reads (for example `AGENTS.md`), merging with what is there.
 
@@ -65,8 +66,15 @@ Your final message must list: the clients you detected, the files you changed, t
   and keys is on [[Install-and-Client-Setup]].
 - **Surface per client.** `init` pins the full 40-tool surface for most clients
   and the compact three-tool surface (`symforge`, `symforge_edit`, `status`) for
-  Claude Desktop only. On the compact surface, ask through `symforge`, write
-  through `symforge_edit`, and check health with `status`; the tool names in the
-  rule block above are then not directly callable. Details are on [[Tool-Reference]].
+  Claude Desktop only. Operators and token-sensitive setups can also opt into the
+  4-tool `SYMFORGE_SURFACE=code` profile (`code_search`, `code_execute`,
+  `symforge_edit`, `status`; 3,980 B `tools/list`) or install the zero-MCP shell
+  skill via `symforge init --code-skill` (`--skill-only` writes only
+  `SKILL.md`, honoring `CLAUDE_CONFIG_DIR` for Claude Code alongside Codex and
+  Oh My Pi). On the `code` or `compact` MCP surfaces, legacy full-surface tool
+  names in the rule block above are gated at dispatch: route reads through
+  `code_search` + `code_execute` (on `code`) or `symforge` (on `compact`), write
+  through `symforge_edit`, and check health with `status`. Details are on
+  [Tool Reference, Code Mode and CLI](Tool-Reference#code-mode-and-cli).
 - **The block is a map, not a contract.** The authoritative list of tools,
   parameters and outputs is the [[Tool-Reference]].

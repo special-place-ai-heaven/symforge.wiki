@@ -2,7 +2,7 @@
 
 How to get SymForge onto a machine and attach it to an MCP client. This page is
 the full detail behind the README's Install and Configure a client sections. It
-describes the 11.7.0 behavior of `symforge init` as implemented in
+describes the 12.0.0 behavior of `symforge init` as implemented in
 [`src/cli/init.rs`](https://github.com/special-place-ai-heaven/symforge/blob/main/src/cli/init.rs)
 and its neighbours under
 [`src/cli/`](https://github.com/special-place-ai-heaven/symforge/tree/main/src/cli).
@@ -27,11 +27,12 @@ for your OS and CPU:
 |---|---|
 | Windows x64 | `symforge-windows-x64` |
 | Linux x64 | `symforge-linux-x64` |
-| macOS arm64 | `symforge-macos-arm64` |
-| macOS x64 | `symforge-macos-x64` |
 
-No other platform has a prebuilt binary. The same binary runs the stdio server,
-the shared daemon, and the HTTP server, so there is nothing else to install.
+No other platform ships a prebuilt npm binary. macOS (`aarch64-apple-darwin`,
+`x86_64-apple-darwin`) and other targets build from a git checkout with Cargo
+(see [Build from source with cargo](#build-from-source-with-cargo)). The same
+binary runs the stdio server, the shared daemon, the HTTP server, and the Code
+Mode CLI, so there is nothing else to install.
 
 There is **no postinstall step**: installing does not download anything, stop
 processes, or write any MCP client configuration.
@@ -66,20 +67,29 @@ ahead of any `/mnt/*` entries on `PATH`, install, and confirm with
 
 ### Build from source with cargo
 
-The crate is also published on crates.io, and the release workflow publishes it
-with every release:
+To build from source and include the vendored `rmcp 3.10.0` lifecycle patch
+(see [`vendor/rmcp/SYMFORGE-PATCH.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/vendor/rmcp/SYMFORGE-PATCH.md)),
+clone the repository and build from the checkout:
 
 ```bash
-cargo install symforge
+git clone https://github.com/special-place-ai-heaven/symforge.git
+cd symforge
+cargo build --release          # target/release/symforge
 ```
 
-This compiles from source. The default `server` feature builds the `symforge`
-binary. A C compiler is required: the tree-sitter grammar crates, the vendored
-libgit2 (`git2` with `vendored-libgit2`), and the bundled SQLite (`rusqlite`
-with `bundled`) all compile C sources through the `cc` crate. The repository pins Rust 1.96.0 in
-`rust-toolchain.toml`. From a checkout, `cargo build --release` produces
-`target/release/symforge`.
+The crate is also published on crates.io (`cargo install symforge`). Because
+Cargo ignores `[patch.crates-io]` when installing from crates.io, a crates.io
+install builds unpatched upstream `rmcp 3.10.0` (which aborts on pre-lifecycle
+`notifications/cancelled` after a timed-out `discover` and leaves an inline
+`2026-07-28` `_meta` latch set across a later `initialize`). Building from a
+git checkout (or installing the npm / GitHub Release binaries) carries the
+patch.
 
+The default `server` feature builds the `symforge` binary. A C compiler and
+CMake are required: the 19 tree-sitter grammar crates, the vendored libgit2
+(`git2` with `vendored-libgit2`), and the bundled SQLite (`rusqlite` with
+`bundled`) all compile C sources. The repository pins Rust 1.100.0 in
+`rust-toolchain.toml`.
 `symforge init` registers the absolute path of the binary it is running from, and
 refuses to register a binary inside the system temporary directory or a
 `symforge-smoke-*` worktree, because those paths vanish. Run `init` from the
@@ -91,14 +101,30 @@ installed copy, not from a scratch build.
 symforge update
 ```
 
-`symforge update` updates an **npm-managed** install. It skips the swap when
-nothing is behind. Otherwise it installs the new version into a staging
-directory first and verifies the staged binary, swaps it in while keeping the
-old files until the new binary answers an `initialize` request, checks that
-`symforge --version` reports the latest release, restarts only the daemon, and
-re-runs `init` for the clients that already carry a SymForge entry. Running
-stdio sessions are not terminated. A failed swap restores the previous files
-and exits non-zero. It does not downgrade. A cargo install is updated by running `cargo install symforge` again.
+`symforge update` updates an **npm-managed** install safely while MCP sessions
+are open:
+
+1. Skips the swap when neither `symforge` nor `symforge-<os>-<arch>` is behind
+   the latest published release (verification and harness repair still run, and
+   a newer live binary is never downgraded).
+2. Stages `symforge@<ver>` and `symforge-<os>-<arch>@<ver>` in a side-by-side
+   prefix (`<npm-prefix>/.symforge-update-staging`) without touching the live
+   global tree, surfacing npm's output tail if the install fails or times out,
+   and verifies the staged binary's `--version`.
+3. Stops only the daemon (running stdio sessions keep executing), atomically
+   renames the staged files over the live install while keeping `.old-*` backup
+   copies, restarts the daemon, and replays an MCP `initialize` handshake
+   against the new binary. Any failure rolls the previous files back and exits
+   non-zero.
+4. Re-registers every configured user-level harness from the home directory so
+   hooks, allow-lists, and guidance stay current, while leaving remote/HTTP
+   entries and disabled Grok or Oh My Pi (`omp`) entries untouched (and skipping
+   project-local Kilo Code).
+5. Cleans up retired `~/.symforge/bin` durable-install leftovers after
+   re-registration succeeds.
+
+A source build is updated by pulling the checkout and running
+`cargo build --release` (or `cargo install symforge`).
 
 ## Configure a client
 
@@ -310,6 +336,30 @@ markers and leaves the rest of the file alone. The block is a short task-to-tool
 map. Other clients receive no guidance file; the [[Agent-Setup-Prompt]] covers
 them.
 
+### Code Mode skill (`--code-skill` and `--skill-only`)
+
+For shell-capable coding harnesses that can run `symforge code` and
+`symforge q` directly without loading MCP tool schemas:
+
+```bash
+symforge init --code-skill                  # configure MCP + install SKILL.md
+symforge init --code-skill --skill-only     # write ONLY SKILL.md; touch no MCP config, hooks, or guidance
+symforge init --client claude --skill-only  # target one harness
+```
+
+Supported skill targets:
+
+- `claude`: `$CLAUDE_CONFIG_DIR/skills/symforge-code/SKILL.md` when
+  `CLAUDE_CONFIG_DIR` is set and non-empty, otherwise
+  `~/.claude/skills/symforge-code/SKILL.md`
+- `codex`: `~/.codex/skills/symforge-code/SKILL.md`
+- `omp`: `~/.omp/agent/skills/symforge-code/SKILL.md`
+
+With `--client all`, `SKILL.md` is written for whichever of those three
+harnesses are already installed on the machine. `--skill-only` writes nothing
+else and conflicts with `--scan`. See
+[Code Mode and CLI](Tool-Reference#code-mode-and-cli).
+
 ## Scan and attach over HTTP
 
 `symforge init --scan` inspects the clients without installing a stdio server.
@@ -367,14 +417,16 @@ on [[Runtime-Model]].
 |---|---|
 | `symforge` (no subcommand) | Run the stdio MCP server. This is what clients launch. |
 | `--version` | Print the version and exit. |
-| `init` | Register clients, or scan and attach over HTTP (above). `--client` defaults to `all`. |
+| `init` | Register clients (`--client`), install `symforge-code/SKILL.md` (`--code-skill`, `--skill-only`), or scan and attach over HTTP (`--scan`, `--serve-url`, `--serve-key`, `--apply`). `--client` defaults to `all`. |
+| `code` | Zero-egress Python 3.14-subset Code Mode CLI: `symforge code stubs [QUERY] [--limit N]`, `symforge code idioms`, `symforge code run (-c <CODE> \| <FILE> \| -)` (`--root`, `--project`, `--timeout-ms`, `--max-calls`, `--max-output-chars`). Emits pure JSON on `stdout` and exits `1` on `"status": "error"`. See [Code Mode and CLI](Tool-Reference#code-mode-and-cli). |
+| `q` (alias `query`) | Single-shot structured read query: `symforge q <OP> [ARGS_JSON] [-a KEY=VALUE ...] [--args-file <FILE>] [--root <PATH>] [--project <ID>]`. Emits pure single-line JSON on `stdout` and exits `1` on `"status": "error"`. |
 | `setup` | Guided operator wizard: scan harnesses, configure, start the dashboard. Flags: `--non-interactive`, `--installation-type in-harness\|server\|both`, `--port`, `--harnesses <ids>`, `--yes`. |
-| `serve` | Streamable HTTP MCP at `/mcp` with the operator dashboard at `/admin`. Default `127.0.0.1:8787`; if that port is taken and `--listen` was not given, an OS-assigned free port is used. Flags: `--listen`, `--api-key`, `--api-key-env`. |
+| `serve` | Streamable HTTP MCP at `/mcp` with the operator dashboard at `/admin`. Default `[IP_ADDRESS]:8787`; if that port is taken and `--listen` was not given, an OS-assigned free port is used. Flags: `--listen`, `--api-key`, `--api-key-env`, `--surface <full\|core\|compact\|code>`, `--tools <LIST>`, `--project <ALIAS=PATH>` (repeatable), `--allow-index-folder`. |
 | `admin` | Open the running operator dashboard, reusing a server on the remembered port or starting one. `--no-open` prints the URL only. |
 | `daemon` | Run the shared local daemon that lets sessions share one index. |
 | `hook` | Claude Code hook entry points: `read`, `edit`, `write`, `grep`, `session-start`, `prompt-submit`, `pre-tool`. |
 | `trust` | Audit, accept or revoke trust for project-local `.symforge` configuration (`trust project-config status\|accept --hash\|revoke`, each with `--project <root>`). |
-| `analytics` | Inspect, summarize, export or reset an existing local analytics database (`status`, `summary`, `export --limit`, `reset`; each accepts `--db-path`). The 11.7.0 server never creates one. |
+| `analytics` | Inspect, summarize, export or reset an existing local analytics database (`status`, `summary`, `export --limit`, `reset`; each accepts `--db-path`). The 12.0.0 server never creates one. |
 | `update` | Update an npm-managed install. See [Update](#update). |
 
 ## Troubleshooting

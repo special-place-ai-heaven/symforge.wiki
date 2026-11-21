@@ -86,18 +86,34 @@ A daemon spawned on demand shuts down after 600 s idle by default; an explicit
 ### Operator server
 
 ```bash
-symforge serve                       # 127.0.0.1:8787 by default
-symforge serve --listen 0.0.0.0:9000 --api-key-env MY_KEY
+symforge serve                       # [IP_ADDRESS]:8787 by default
+symforge serve --listen [IP_ADDRESS]:9000 --api-key-env MY_KEY --surface code
+symforge serve --project api=/srv/api --project web=/srv/web
 ```
 
 Serves MCP over Streamable HTTP at `/mcp`, with the operator dashboard at
 `/admin`. It runs stateless HTTP sessions. Omitting `--listen` selects the
-default *and* a free-port fallback: if `127.0.0.1:8787` is taken, serve binds an
+default *and* a free-port fallback: if `[IP_ADDRESS]:8787` is taken, serve binds an
 OS-assigned port. An explicit `--listen` is honored exactly; an occupied port
 fails loudly. Prefer `--api-key-env NAME` over `--api-key <value>` so the key
-stays out of shell history and process listings. With a key configured, every
-request must carry it as a bearer token. With none, `serve` accepts requests
-only on a loopback bind and refuses to start on a non-loopback `--listen`.
+stays out of shell history and process listings (an inline `--api-key` is
+refused on non-loopback binds). With a key configured, every request must carry
+it as a bearer token. With none, `serve` accepts requests only on a loopback
+bind and refuses to start on a non-loopback `--listen`.
+
+- `--surface <full|core|compact|code>` overrides `SYMFORGE_SURFACE` for this
+  server process.
+- `--tools <LIST>` sets the per-process tool allow-list (comma-separated tool or
+  group names `read`, `edit`, `knowledge`, `impact`, `service`), overriding
+  `SYMFORGE_TOOLS`.
+- `--project <ALIAS=PATH>` (repeatable) mounts fixed, non-overlapping
+  repositories under case-insensitive aliases. Clients pick one with `project`
+  (or fan out `search_symbols`, `search_text`, `search_files`, and
+  `find_references` with `projects`). Without `--project`, `serve` indexes the
+  working directory's repository.
+- `--allow-index-folder` lets clients call `index_folder` on `serve` (refused by
+  default because the operator fixes the repositories; accepted only with at
+  most one `--project` entry).
 
 > **Neither the daemon nor `serve` is a remote production API.**
 >
@@ -106,33 +122,39 @@ only on a loopback bind and refuses to start on a non-loopback `--listen`.
 
 ## Index lifecycle (V11)
 
-The 11.x binary runs the **preventive index lifecycle**. There is no flag to
-turn V10 behavior back on. The MCP tools, resources, and prompts did not change
-shape with V11 (40 advertised tools and 41 registered, as of 11.7.0); what
-changed is the crate doors and what a snapshot is allowed to prove.
+The 12.0.0 binary runs the **preventive index lifecycle** introduced in V11.
+There is no flag to turn V10 behavior back on. As of 12.0.0, **43 tools** are
+registered (`40` on `full`, `13` on `core`, `4` on `code`, `3` on `compact`);
+what the lifecycle governs is the crate doors and what a snapshot is allowed to
+prove.
 
 Operator-visible rules:
 
 - **Incomplete observations must not publish as current.** That is why the
   lifecycle exists. Candidates promote only when complete, queries run under a
   lease, and an answer that is not current says so.
-- **Format 10 is current.** Only a format-10 `index.bin` can restore.
-- **Older snapshots confer no authority.** A snapshot written by 10.x
-  (format 7), or any format below 10, is an untrusted seed and never restores;
-  the index is rebuilt from source. On load the original is left at
-  `.symforge/index.bin` and a copy plus JSON metadata goes to
-  `.symforge/v11/quarantine/index-snapshots/` (once per distinct file). The
-  first snapshot write that follows (shutdown, periodic, or `checkpoint_now`)
-  moves the original into `.symforge/quarantine/index-snapshots/` and refuses
-  that one write; the next write puts a format-10 snapshot at `index.bin`.
+- **Format 11 is current.** Format 10 recorded the secret-dismissal store
+  digest; format 11 appends a SHA-256 checksum covering every serialized
+  snapshot field. Only a format-11 `index.bin` whose checksum and metadata match
+  can restore.
+- **Older snapshots confer no authority.** Any snapshot format below 11 is
+  peeked from the leading varint and refused before full decode, and the index
+  is rebuilt from source. A snapshot written by 10.x (format 7) is preserved as
+  an untrusted seed: on load the original is left at `.symforge/index.bin` and a
+  copy plus JSON metadata goes to `.symforge/v11/quarantine/index-snapshots/`
+  (once per distinct file). The first snapshot write that follows (shutdown,
+  periodic, or `checkpoint_now`) moves the original into
+  `.symforge/quarantine/index-snapshots/` and refuses that one write; the next
+  write puts a format-11 snapshot at `index.bin`.
 - **Rolling back to 10.x.** The original does not stay at `index.bin`. Copy a
   preserved `.bin` (from `.symforge/v11/quarantine/index-snapshots/`, or the
   `version-mismatch` copy in `.symforge/quarantine/index-snapshots/`) back to
   `.symforge/index.bin`, then start the 10.x binary.
-- **Mismatched current-format snapshots are quarantined.** A snapshot that is
-  corrupt, carries a newer format, or no longer matches the secret policy,
-  project identity, source identity, or secret-dismissal store is moved to
-  `.symforge/quarantine/index-snapshots/` with metadata and never served.
+- **Mismatched current-format snapshots are quarantined.** A snapshot that fails
+  its SHA-256 checksum, is corrupt, carries a newer format, or no longer matches
+  the secret policy, project identity, source identity, or secret-dismissal
+  store is moved to `.symforge/quarantine/index-snapshots/` with metadata and
+  never served.
 - **Restored is not verified.** A restored index reports load source
   `SnapshotRestore` and verify state `Pending` until a background pass
   reconciles it against disk.
@@ -146,11 +168,11 @@ Operator-visible rules:
 
 | Path | What it is |
 |---|---|
-| `.symforge/index.bin` | Warm-start snapshot, format 10 |
+| `.symforge/index.bin` | Warm-start snapshot, format 11 |
 | `.symforge/index.bin.zst` | Optional team artifact, written by `checkpoint_now(export_artifact=true)`; imported when `index.bin` is missing |
 | `.symforge/quarantine/index-snapshots/` | Corrupt or mismatched current-format snapshots, and prior-format originals moved there by the first snapshot write, each with a JSON metadata file |
 | `.symforge/quarantine/artifacts/` | Team artifacts that failed integrity or version checks |
-| `.symforge/v11/quarantine/index-snapshots/` | Copies of pre-format-10 snapshots taken on load, kept as untrusted seeds |
+| `.symforge/v11/quarantine/index-snapshots/` | Rollback copies of V10 format-7 snapshots taken on load, kept as untrusted seeds |
 
 Snapshots are a startup accelerator, not the final authority: current workspace
 bytes, watcher events, `analyze_file_impact`, and `index_folder` keep the
@@ -284,7 +306,7 @@ Workspace state lives under `.symforge/` in the project root:
 | `.symforge/coupling.db` | Co-change coupling store |
 | `.symforge/stel-ledger.db` | Token-economics ledger used for calibration |
 | `.symforge/api-keys.db` | API keys for `symforge serve` |
-| `.symforge/analytics.db` | Never created by the 11.7.0 server; `symforge analytics` inspects one if it exists (see [Analytics](#analytics)) |
+| `.symforge/analytics.db` | Never created by the 12.0.0 server; `symforge analytics` inspects one if it exists (see [Analytics](#analytics)) |
 | `.symforge/secret-dismissals.json` | Committed secret-dismissal records, bound to content digests (256 KiB cap) |
 | `.symforge-knowledge.toml` | Repo-root knowledge policy ledger, the only file `curate_knowledge` writes |
 
@@ -294,7 +316,7 @@ lives under `SYMFORGE_HOME`, else `~/.symforge`. Nothing leaves the machine.
 ## Analytics
 
 The analytics store is local, bounded (10,000 records retained, exports capped
-at 1,000), and redacted. In 11.7.0 the MCP server constructs its recorder
+at 1,000), and redacted. In 12.0.0 the MCP server constructs its recorder
 disabled on every path and no setting enables it, so the server records no
 analytics and creates no database. `symforge analytics` inspects an existing
 `analytics.db`:
@@ -341,8 +363,8 @@ The notice is retrospective only; it does not predict the next answer. A
 response whose bytes differ restarts the run, other calls in between do not
 reset it, and anything the tracker cannot observe (unbound project, missing
 evidence, internal failure) drops the run rather than guessing. It never fires
-on `symforge serve`, whose HTTP sessions are stateless, or on the compact
-surface, which exposes none of the tracked tools. A daemon reconnect, a degraded
+on `symforge serve`, whose HTTP sessions are stateless, or on the `code` and
+`compact` surfaces, which expose none of the tracked tools. A daemon reconnect, a degraded
 flip, or a local reload clears it. Contract:
 [specs/032-repeat-call-breaker/contracts/repeat-notice.md](https://github.com/special-place-ai-heaven/symforge/blob/main/specs/032-repeat-call-breaker/contracts/repeat-notice.md).
 
@@ -353,6 +375,6 @@ Every subcommand and its flags are on
 
 ## Environment variables
 
-Every variable the 11.7.0 source reads, with its default, accepted values, and
+Every variable the 12.0.0 source reads, with its default, accepted values, and
 the file that reads it, is on
 [Environment Setup Scripts, Variable reference](Environment-Setup-Scripts#variable-reference).
