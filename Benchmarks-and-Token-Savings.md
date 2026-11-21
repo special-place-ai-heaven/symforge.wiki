@@ -26,6 +26,14 @@ own numbers first.
 
 ## What is recorded
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-v12-token-savings-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-v12-token-savings-light.svg">
+    <img alt="SymForge 12.0.0 Measured Context and Token Savings" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-v12-token-savings-dark.svg" width="100%">
+  </picture>
+</p>
+
 | Measurement | Result | Version | Date | Source |
 |---|---|---|---|---|
 | Product audit paired pilot, 36 read-only runs across Sonnet and Haiku, native `Read`/`Grep`/`Glob` vs 40-tool SymForge | **39-76% less content** and up to **4x fewer calls** on caller tracing and symbol fetch; **32-535% more content** on literal counting and multi-region file reads; confound-adjusted price-weighted net **-12% (Sonnet)** and **-2% (Haiku)** (within noise); fixed 40-tool schema measured at **69,295 B (~17.3k tokens)** then (**66,181 B / ~16.5k tokens** in 12.0.0 `full` vs **3,980 B / ~995 tokens** in 12.0.0 `code`) | 11.11.0 (`a7a39c85`) | 2026-11-09 | [`docs/reviews/2026-11-09-product-audit/AUDIT.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/reviews/2026-11-09-product-audit/AUDIT.md) |
