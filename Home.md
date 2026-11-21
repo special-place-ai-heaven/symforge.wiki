@@ -55,6 +55,22 @@ a rename done with blind string replacement: each costs tokens, invites mistakes
 and erodes trust in the result. SymForge answers the same questions from an
 in-memory, symbol-level index:
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surgical-precision-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surgical-precision-light.svg">
+    <img alt="Raw File Haystack vs. SymForge AST Precision" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surgical-precision-dark.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-capabilities-grid-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-capabilities-grid-light.svg">
+    <img alt="SymForge Six Core Capabilities" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-capabilities-grid-dark.svg" width="100%">
+  </picture>
+</p>
+
 | Instead of | Use | What changes |
 |---|---|---|
 | Reading a 2,000-line file | `get_file_context` | Outline, imports, consumers: decide before you read |
@@ -73,6 +89,34 @@ on [[Benchmarks-and-Token-Savings]].
 > thing being inspected.
 
 ## What it gives an agent
+
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 300}}}%%
+flowchart LR
+    accTitle: SymForge 12.0.0 three-lane overview
+    accDescr: MCP clients across four surface profiles, shell CLI and SKILL.md callers using the pure-Rust Monty VM or single-shot queries, and embedded Rust host applications all share one LiveIndex backed by ArcSwap, admit_disk_read, and the structural edit engine.
+
+    subgraph Entry["Three entry lanes"]
+        MCP["MCP clients\nfull 40 · core 13\ncode 4 · compact 3"]
+        CLI["Shell CLI + SKILL.md\nsymforge code · symforge q\nMonty VM (100% Rust)"]
+        EMBED["Rust host apps\nsymforge::embed\nin-process, no wire"]
+    end
+
+    subgraph Engine["Shared SymForge 12.0.0 core"]
+        IDX["LiveIndex via ArcSwap\nlock-free concurrent reads\nformat-11 snapshot"]
+        GATE["admit_disk_read\none raw-read gate\nsecrets withheld"]
+        EDIT["Structural edit core\ntee backup + atomic write\nre-parsed from disk"]
+    end
+
+    MCP --> IDX
+    CLI --> IDX
+    EMBED --> IDX
+    IDX --> GATE
+    MCP --> EDIT
+    EMBED --> EDIT
+    EDIT --> GATE
+    EDIT --> IDX
+```
 
 | Capability | What it means in practice |
 |---|---|

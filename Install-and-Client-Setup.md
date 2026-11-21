@@ -104,6 +104,21 @@ symforge update
 `symforge update` updates an **npm-managed** install safely while MCP sessions
 are open:
 
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 260}}}%%
+flowchart LR
+    accTitle: symforge update live-safe 7-step pipeline
+    accDescr: symforge update short-circuits if already current, stages the npm packages side by side, stops only the daemon, swaps files atomically with backup copies, verifies --version and replays MCP initialize with rollback on failure, repairs user-level harnesses, and cleans retired ~/.symforge/bin leftovers.
+
+    S1["1. Check registry\nskip swap if current\nnever downgrade"] --> S2["2. Stage side-by-side\n.symforge-update-staging\nverify staged --version"]
+    S2 --> S3["3. Stop daemon only\nlive stdio sessions\nkeep running"]
+    S3 --> S4["4. Atomic file swap\nkeep .old-* backups\nfor rollback"]
+    S4 --> S5["5. Restart daemon +\nverify --version +\nreplay MCP initialize"]
+    S5 -- "Any check fails" --> RB["Restore .old-* files\nleave configs intact\nexit non-zero"]
+    S5 -- "Verified" --> S6["6. Repair registered\nuser-level harnesses\nfrom home dir"]
+    S6 --> S7["7. Prune retired\n~/.symforge/bin\nleftovers"]
+```
+
 1. Skips the swap when neither `symforge` nor `symforge-<os>-<arch>` is behind
    the latest published release (verification and harness repair still run, and
    a newer live binary is never downgraded).
@@ -153,6 +168,20 @@ Two rules decide what runs:
 
 Every `init` message goes to stderr. A normal run ends with
 `symforge init complete`.
+
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
+flowchart TD
+    accTitle: symforge init routing across scopes and modes
+    accDescr: symforge init routes flags across installed user-scope MCP configs, explicit workspace-local MCP configs, HTTP scan and apply mode, and SKILL.md installation for Claude Code, Codex, and OMP.
+
+    INIT["symforge init"] --> MODE{"Flags passed"}
+
+    MODE -- "Default: --client all\nor named user client" --> USER["User-scope MCP configs (10)\nclaude · claude-desktop · codex\ngemini · grok · cursor · omp\ncline · copilot · user kilo"]
+    MODE -- "Explicit --client NAME\ninside repo only" --> LOCAL["Workspace-local configs (4)\nkilo-code · roo\nvscode · continue"]
+    MODE -- "--scan, --serve-url,\nand --apply" --> HTTP["HTTP attach mode (6 scanned)\ndry-run report by default\n--apply writes .bak + HTTP URL"]
+    MODE -- "--code-skill or\n--skill-only" --> SKILL["Zero-MCP CLI skill\nsymforge-code/SKILL.md\nclaude · codex · omp"]
+```
 
 ### Client reference
 

@@ -56,7 +56,30 @@ SymForge registers **43 tools** as of 12.0.0 (`33` in `tools.rs`, `7` in `edit_t
 | `core` (`SYMFORGE_SURFACE=core`) | **13** | ~28.2 KB | Lists `status`, `get_repo_map`, `get_file_context`, `get_file_content`, `search_text`, `search_symbols`, `get_symbol`, `find_references`, `replace_symbol_body`, `edit_within_symbol`, `batch_edit`, `index_folder`, `symforge_retrieve`. Unlisted full-surface tools stay callable by name. Serves 6 resources, 4 templates, 8 prompts |
 | `code` (`SYMFORGE_SURFACE=code`) | **4** | 3,980 B (~995 tokens, −94.0% vs `full`) | Lists `code_search`, `code_execute`, `symforge_edit`, `status`. Rejects calls to any other tool at dispatch. Serves 2 static resources (`symforge://tools/catalog`, `symforge://glossary`), 0 resource templates, and 8 prompts. See [Code Mode and CLI](#code-mode-and-cli) |
 | `compact` (`SYMFORGE_SURFACE=compact`) | **3** | ~4.55 KB (pinned ≤ 5,000 B) | Lists `symforge`, `symforge_edit`, `status`. Rejects calls to any other tool at dispatch. Serves 6 resources, 4 templates, 8 prompts. See [Compact surface](#compact-surface) |
-| `code` (`SYMFORGE_SURFACE=code`) | **4** | 3,980 B (~995 tokens, -94.0% vs `full`) | Lists `code_search`, `code_execute`, `symforge_edit`, `status`. Rejects calls to any other tool at dispatch. Serves 2 static resources (`symforge://tools/catalog`, `symforge://glossary`), 0 resource templates, and 8 prompts. See [Code Mode and CLI](#code-mode-and-cli) |
+
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surface-scale-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surface-scale-light.svg">
+    <img alt="SymForge Upfront Schema Cost by Surface Profile" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surface-scale-dark.svg" width="100%">
+  </picture>
+</p>
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
+flowchart TD
+    accTitle: SymForge 12.0.0 MCP surface profiles and SYMFORGE_TOOLS filter
+    accDescr: From 43 registered tools, SYMFORGE_SURFACE selects full (40 tools, 66.2 KB), core (13 tools, 28.2 KB), code (4 tools, 3,980 B), or compact (3 tools, 4,552 B), while SYMFORGE_TOOLS filters the 40 full-surface tools by name or 5 topic groups.
+
+    REG["SymForgeServer\n43 registered tools"] --> SEL{"Surface / allow-list"}
+
+    SEL -- "SYMFORGE_SURFACE=full\n(default)" --> FULL["full: 40 tools (~66.2 KB)\n6 resources · 4 templates · 8 prompts"]
+    SEL -- "SYMFORGE_SURFACE=core" --> CORE["core: 13 tools (~28.2 KB)\nunlisted full tools stay callable"]
+    SEL -- "SYMFORGE_SURFACE=code" --> CODE["code: 4 tools (3,980 B, -94%)\ncode_search · code_execute\nsymforge_edit · status\nMonty VM (100% Rust)"]
+    SEL -- "SYMFORGE_SURFACE=compact" --> COMPACT["compact: 3 tools (4,552 B)\nsymforge · symforge_edit · status"]
+    SEL -- "SYMFORGE_TOOLS / --tools\n(overrides SYMFORGE_SURFACE)" --> ALLOW["Per-process allow-list\non the 40 full-surface tools\n5 groups: read · edit · knowledge\nimpact · service"]
+```
+
 **Per-process allow-lists (`SYMFORGE_TOOLS` / `symforge serve --tools`).** An operator can filter the 40 full-surface tools with comma-separated tool names or topic groups (`read`, `edit`, `knowledge`, `impact`, `service`). Calls and resources outside the allow-list are refused at dispatch. Setting `SYMFORGE_TOOLS` overrides `SYMFORGE_SURFACE` (`core`, `code`, `compact`, `meta`) and reports the conflict in `status`. Topic groups cut context cost rather than capability boundaries (`index_folder` and `secret_remediate` live in `service`, and `curate_knowledge` lives in `knowledge`).
 
 **Multi-repository `symforge serve --project ALIAS=PATH`.** Repeating `--project ALIAS=PATH` mounts several fixed, non-overlapping repositories on one HTTP server. Calls and resource URIs (`?project=ALIAS`) select a repository by alias; `index_folder` is refused unless `--allow-index-folder` was passed (allowed only with at most one `--project`), and prompts are omitted when serving more than one repository.
@@ -78,6 +101,25 @@ Full-surface tools by workflow group (40 tools):
 V12 adds **Code Mode**: an in-process, zero-egress Python 3.14-subset sandbox powered by pure-Rust `monty` (`src/codemode/`), available both as a 4-tool MCP surface (`SYMFORGE_SURFACE=code` or `symforge serve --surface code`) and as zero-schema shell CLI commands (`symforge code` and `symforge q`).
 
 Instead of paying ~16.5k tokens of upfront tool schemas and burning one full-context model round trip per step (`search_symbols` -> `find_references` -> `get_symbol`), the agent inspects typed stubs on demand and chains discovery, filtering, and targeted body reads inside one stateless script.
+
+```mermaid
+sequenceDiagram
+    accTitle: Single-turn Code Mode execution in Monty Bytecode VM
+    accDescr: One stateless script runs inside the pure-Rust Monty bytecode VM with zero OS access, chaining search_symbols, find_references, and get_symbol against LiveIndex and admit_disk_read in Rust RAM before returning one compact JSON result.
+    autonumber
+    participant Agent as Coding Agent
+    participant VM as Monty Bytecode VM (100% Rust, NoOs)
+    participant Core as LiveIndex + admit_disk_read (Rust RAM)
+
+    Agent->>VM: code_execute or symforge code run (Python-subset script)
+    VM->>Core: search_symbols(query="check_token", kind="fn")
+    Core-->>VM: matching SymbolHit list in Rust RAM
+    VM->>Core: find_references(name="check_token", kind="call")
+    Core-->>VM: RefHit call sites filtered in VM loop
+    VM->>Core: get_symbol(targets=top_3) via admit_disk_read
+    Core-->>VM: permitted SymbolBody slices (secrets withheld)
+    VM-->>Agent: single compact JSON payload in 1 turn
+```
 
 ### MCP surface (`SYMFORGE_SURFACE=code`)
 

@@ -42,13 +42,20 @@ Anything not in that table is not a recorded measurement.
 
 Source: [`docs/reviews/2026-11-09-product-audit/AUDIT.md`](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/reviews/2026-11-09-product-audit/AUDIT.md) and [`evidence/`](https://github.com/special-place-ai-heaven/symforge/tree/main/docs/reviews/2026-11-09-product-audit/evidence), audited on `symforge 11.11.0` (`a7a39c85`).
 
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-benchmark-audit-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-benchmark-audit-light.svg">
+    <img alt="SymForge 2026-11-09 Paired Benchmark Breakdown" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-benchmark-audit-dark.svg" width="100%">
+  </picture>
+</p>
 - **Design.** 36 paired read-only runs on the SymForge repository itself (1,604 indexed files): six tasks, two repetitions per arm on Sonnet and one on Haiku. Arm A used native `Read`/`Grep`/`Glob` only; Arm B used SymForge's 40-tool MCP surface only.
 - **Fixed schema overhead.** The 40-tool `tools/list` payload measured **69,295 B (~17,300 tokens at bytes/4)**, 83% of it parameter schema. After schema slimming (#857) and V12's surface split, 12.0.0 measures **66,181 B (~16.5k tokens)** on `full`, **28.2 KB** on `core`, **4.55 KB** on `compact`, **3,980 B (~995 tokens, -94.0% vs `full`)** on `SYMFORGE_SURFACE=code`, and **0 MCP schema bytes** on the `cli_skill` shell lane (`symforge code` / `symforge q`).
 - **Where SymForge won.** Caller and reference tracing (`find_references`) and named symbol lookup (`get_symbol`, `search_symbols`) retrieved **39 to 76% less content** and needed **up to 4x fewer tool calls** (on Sonnet T2 caller tracing: 2.0 calls and 3,972 chars vs 8.5 calls and 16,636 chars).
 - **Confound-adjusted net.** Native `Read` calls triggered client injection of path-scoped `.claude/rules/*.md` files (~4,165 tokens per run), whereas MCP reads did not. With that confound removed on a price-weighted basis, the SymForge arm was **12% cheaper on Sonnet** and **2% cheaper on Haiku** across the six tasks: a directional difference not distinguishable from noise at this sample size.
-- **Confound-adjusted net.** Native `Read` calls triggered client injection of path-scoped `.claude/rules/*.md` files (~4,165 tokens per run), whereas MCP reads did not. With that confound removed on a price-weighted basis, the SymForge arm was **12% cheaper on Sonnet** and **2% cheaper on Haiku** across the six tasks — a directional difference not distinguishable from noise at this sample size.
 - **Why `health`'s "competent-manual equivalent" is an assumed model, not a measurement.** During the audit session `health` printed `"Efficiency: 2.5x (60% reduction)"` while the paired benchmark runs actually retrieved 32% less content overall (8% on Sonnet, 52% on Haiku). `health`'s figure compares served tokens against an assumed 50-line by 80-character windowed file read per hit (`src/index_lifecycle/guidance/file_read.rs`, `src/protocol/format.rs`), whereas the real native alternative to a search is often a narrow `Grep`. Treat `health` efficiency numbers as a heuristic against that fixed window assumption, never as an observed A/B saving.
-- **How the audit shaped V12.** Four findings drove 12.0.0 directly: cutting upfront schema by 94% via `SYMFORGE_SURFACE=code` (4 tools, 3,980 B) and 100% via `symforge code` / `symforge q`, collapsing multi-call `search -> references -> bodies` chains into one round trip via the Monty Python sandbox, adding `group_by="count"` on `search_text` and default line numbers on `get_symbol`, and moving `get_repo_map`'s knowledge digest behind `include_knowledge=true`.
+- **How the audit shaped V12.** Four findings drove 12.0.0 directly: cutting upfront schema by 94% via `SYMFORGE_SURFACE=code` (4 tools, 3,980 B) and 100% via `symforge code` / `symforge q`, collapsing multi-call `search -> references -> bodies` chains into one round trip via the embedded pure-Rust `monty` bytecode VM (zero Python runtime), adding `group_by="count"` on `search_text` and default line numbers on `get_symbol`, and moving `get_repo_map`'s knowledge digest behind `include_knowledge=true`.
 
 ## The 11.x-line cohort (2026-10-05)
 

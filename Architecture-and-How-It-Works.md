@@ -41,11 +41,11 @@ flowchart TD
     subgraph Surfaces["Server + CLI surfaces"]
         STDIO["stdio MCP server"]
         HTTP["symforge serve\nStreamable HTTP\n/mcp + /admin"]
-        DAEMON["optional shared daemon\nloopback, token auth\n/v1/sessions/{id}/code-query"]
+        DAEMON["optional shared daemon\nloopback, token auth\n/v1/sessions/id/code-query"]
     end
 
     subgraph Startup["Index startup"]
-        SNAP["format-11 snapshot\nor untrusted older seed"]
+        SNAP["format-11 snapshot\nSHA-256 verified, or seed"]
         SCOUT["metadata-first scout\none disposition per file"]
         PARSE["tree-sitter, 19 grammars\n+ 6 text/config parsers"]
         KNOW["knowledge lane\ndocs, specs, safe configs"]
@@ -53,14 +53,14 @@ flowchart TD
     end
 
     subgraph Core["Live index"]
-        IDX["LiveIndex\nsymbols, refs, content"]
+        IDX["LiveIndex (ArcSwap)\nsymbols, refs, content"]
         SIG["ranking signals\nfrecency, co-change"]
         VERIFY["background verify\nreconcile vs disk"]
     end
 
     subgraph Lanes["Answer + write lanes"]
         TOOLS["43 registered tools\nfull 40 · core 13 · code 4 · compact 3\ntrust envelopes"]
-        CODEMODE["Code Mode sandbox\nMonty Python 3.14 subset\n15 typed read ops, zero egress"]
+        CODEMODE["Monty VM (100% Rust, zero egress)\nPython 3.14-subset bytecode\n15 typed read ops"]
         GATE["read_gate\nadmit_disk_read"]
         EDITS["structural edit engine"]
     end
@@ -212,6 +212,32 @@ Two object stores are covered, not one:
 |---|---|
 | Working tree | `admit_disk_read`, `admit_worktree_text` |
 | Git objects | `admit_git_text` |
+
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
+flowchart LR
+    accTitle: Single raw-read gate (admit_disk_read)
+    accDescr: Every disk-touching lane—cold index, watcher delta, get_file_content and get_symbol, code_execute and symforge q, and structural edits—routes through admit_disk_read, branching into Permitted bytes for clean code or credential identifier names versus Withheld MetadataOnly with rule ID and line numbers in _meta symforge/withheld.
+
+    subgraph Callers["Every disk-touching lane"]
+        L1["Cold index &\nwatcher deltas"]
+        L2["get_file_content &\nget_symbol"]
+        L3["code_execute &\nsymforge q\nMonty VM (100% Rust)"]
+        L4["Structural edits &\nworktree reads"]
+    end
+
+    GATE["admit_disk_read\nowns fetch + root confinement\n+ path & secret detector"]
+
+    PERM["Permitted bytes\nclean source or\ncredential identifier names"]
+    WITH["Withheld (MetadataOnly)\nzero secret bytes disclosed\nrule + line numbers in\n_meta symforge/withheld"]
+
+    L1 --> GATE
+    L2 --> GATE
+    L3 --> GATE
+    L4 --> GATE
+    GATE -- "Permit" --> PERM
+    GATE -- "Policy demotion" --> WITH
+```
 
 The gate **owns the fetch**. It classifies the exact buffer it just obtained and
 hands that buffer back only on a permit, so no caller can classify one set of

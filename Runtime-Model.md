@@ -31,6 +31,35 @@ The stdio server (`symforge` with no subcommand) starts like this:
    cold scout and parse. See [Index lifecycle (V11)](#index-lifecycle-v11).
 5. **Start the watcher** and, in local mode, the hook sidecar.
 
+```mermaid
+sequenceDiagram
+    accTitle: Non-blocking deferred_stdio startup
+    accDescr: The stdio front handler answers MCP initialize and list requests in milliseconds while the background startup task binds the workspace root, attaches to the daemon or restores a format-11 index.bin, and reconciles against disk.
+    autonumber
+    participant Client as MCP Client
+    participant Front as deferred_stdio Front Handler
+    participant Bg as Background Startup Task
+    participant Store as Shared Daemon or Local LiveIndex
+
+    Client->>Front: initialize + tools/list
+    activate Front
+    Front-->>Client: capabilities + tool schemas in ms
+    deactivate Front
+    par Background runtime bootstrap
+        Bg->>Bg: bind workspace root
+        Bg->>Store: attach daemon or restore format-11 index.bin
+        Store-->>Bg: SnapshotRestore (Pending) or cold parse
+        Bg-->>Front: publish Ready(SymForgeServer) + start watcher
+        Store->>Store: background verify against disk
+    and Early calls before Ready
+        Client->>Front: status or health
+        Front-->>Client: immediate loading state (never waits)
+        Client->>Front: tool call while opening
+        Front->>Front: wait up to 25s for Ready
+        Front-->>Client: tool answer (or not-executed indexing notice)
+    end
+```
+
 A tool call, resource read, or prompt that arrives while the project is still
 opening waits server-side for up to 25 seconds. Past that it is answered with
 the initial-indexing notice, typed as not executed, never with an empty answer.
@@ -42,6 +71,25 @@ skips the parse phase. Method and numbers:
 [specs/026-serve-snapshot-restore/spec.md](https://github.com/special-place-ai-heaven/symforge/blob/main/specs/026-serve-snapshot-restore/spec.md).
 
 ## Serving modes
+
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
+flowchart LR
+    accTitle: SymForge serving modes
+    accDescr: Comparison of local in-process stdio, the shared loopback daemon coordinating multiple stdio and CLI sessions over one warm LiveIndex, and the stateless HTTP operator server at /mcp and /admin.
+
+    subgraph Mode1["1. Local in-process"]
+        C1["Single MCP client\nSYMFORGE_NO_DAEMON=1"] --> S1["stdio server\nowns private LiveIndex\n+ local hook sidecar"]
+    end
+
+    subgraph Mode2["2. Shared loopback daemon"]
+        C2["Multiple stdio sessions\n+ symforge code / symforge q\n+ Claude hooks"] --> D["symforge daemon\nloopback + Bearer token\n1 shared LiveIndex per repo"]
+    end
+
+    subgraph Mode3["3. Operator HTTP server"]
+        C3["HTTP MCP clients\n+ browser operator"] --> H["symforge serve\n--project ALIAS=PATH\nstateless /mcp + /admin"]
+    end
+```
 
 ### Local in-process
 
@@ -163,6 +211,27 @@ Operator-visible rules:
   returns a receipt, refusals are `SourceRefusalKind`. The two crate doors are
   `symforge::embed` and `symforge::server_api`. See [[Embedding-the-Engine]] and
   [docs/migrations/v11-index-lifecycle.md](https://github.com/special-place-ai-heaven/symforge/blob/main/docs/migrations/v11-index-lifecycle.md).
+
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
+flowchart TD
+    accTitle: Format-11 snapshot restore, quarantine, and ArcSwap promotion
+    accDescr: Startup peeks the snapshot format varint: format-11 snapshots with valid SHA-256 and matching policy restore immediately as SnapshotRestore Pending and reconcile to Ready, pre-11 V10 format-7 snapshots are copied as untrusted seeds under .symforge/v11/ before cold rebuild, and corrupt or mismatched snapshots move to .symforge/quarantine/index-snapshots/.
+
+    LOAD["Open .symforge/index.bin\n(or import index.bin.zst)"] --> PEEK{"Peek format varint\n== format 11?"}
+
+    PEEK -- "Yes: format 11" --> CHECK{"SHA-256 + root +\nsecret policy +\ndismissal digest match?"}
+    CHECK -- "Valid" --> RESTORE["Restore LiveIndex\nload_source = SnapshotRestore\nverify = Pending"]
+    RESTORE --> VERIFY["Background disk reconcile\ncomplete candidate swaps via ArcSwap\nIndexState::Ready"]
+
+    CHECK -- "Corrupt or mismatch" --> QUAR["Move to\n.symforge/quarantine/\nindex-snapshots/ + JSON meta"]
+
+    PEEK -- "Format 7 (10.x)" --> SEED["Untrusted seed: no authority\ncopy rollback to .symforge/v11/\n1st write moves original to quarantine"]
+    PEEK -- "Other pre-11 / newer" --> QUAR
+
+    QUAR --> COLD["Cold metadata scout + parse\ncomplete candidate swaps via ArcSwap\nload_source = FreshLoad (Ready)"]
+    SEED --> COLD
+```
 
 ## Snapshots and quarantine
 

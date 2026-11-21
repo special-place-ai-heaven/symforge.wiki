@@ -37,6 +37,20 @@ structurally cannot reach an embedder. The `embed` feature itself adds
 `symforge::embed` and `symforge::server_api` are the only public doors. The
 toolchain is pinned to Rust 1.100.0 (`rust-toolchain.toml`), edition 2024.
 
+```mermaid
+%%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 300}}}%%
+flowchart TD
+    accTitle: SymForge Cargo feature boundary (server vs embed)
+    accDescr: Default feature server compiles the CLI, rmcp, axum, daemon, watcher, and pure-Rust Monty VM behind symforge::server_api::run, whereas default-features = false with features = embed strips all server crates and exposes ProcessIndexRuntime, EmbeddedSourceHandle, and symforge::embed::parity.
+
+    CRATE["symforge 12.0.0 crate\nshared core: tree-sitter, LiveIndex,\nadmit_disk_read, structural edit"] --> FEAT{"Cargo features"}
+
+    FEAT -- "default feature: server\nfull binary + CLI" --> SRV["symforge::server_api::run\n+ rmcp · axum · clap · reqwest\n+ daemon · sidecar · watcher\n+ Monty VM (100% Rust, Code Mode)"]
+
+    FEAT -- "default-features = false\nfeature: embed" --> EMB["Engine-only library (+ libgit2-sys)\nstrips rmcp, axum, clap, monty,\ndaemon, watcher, tokio/net"]
+    EMB --> RT["ProcessIndexRuntime\nopens EmbeddedSourceHandle\n+ symforge::embed::parity"]
+```
+
 CI builds the engine-only cell on every PR for glibc and for musl
 (`x86_64-unknown-linux-musl`), runs clippy and the lib tests in that cell, and runs
 the integration test `tests/embed_bound_index.rs` with `--features embed`.
