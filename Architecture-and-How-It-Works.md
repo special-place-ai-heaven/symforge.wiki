@@ -156,11 +156,11 @@ behavior.
    file exactly one terminal disposition before anything is read. A
    multi-gigabyte model or dataset is cataloged by metadata and never read.
 4. **Content policy.** Admitted bytes cross a versioned secret detector.
-   Source files that merely name credential identifiers without secret values
-   are admitted normally; files carrying detected secrets fail closed to
-   metadata-only and are withheld from every response, snapshot, and log, with
-   the rule class and line numbers disclosed in text notices and
-   `_meta["symforge/withheld"]` (never secret bytes).
+   Since 13.0.0 a file with a detected secret stays indexed and searchable:
+   answers show the detected value as `*` of the same length and name its line
+   and shape. The local snapshot keeps the real contents. The detector knows
+   many forms of secrets, but not every one, so an answer without `*` is no
+   proof that a file holds no secret.
    text files through 6 dedicated parsers. See
    [[Supported-Languages-and-Config-Formats]].
 6. **Knowledge lane.** Docs, specs, plans, ADRs, and safe configs are indexed as
@@ -217,7 +217,7 @@ Two object stores are covered, not one:
 %%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
 flowchart LR
     accTitle: Single raw-read gate (admit_disk_read)
-    accDescr: Every disk-touching lane—cold index, watcher delta, get_file_content and get_symbol, code_execute and symforge q, and structural edits—routes through admit_disk_read, branching into Permitted bytes for clean code or credential identifier names versus Withheld MetadataOnly with rule ID and line numbers in _meta symforge/withheld.
+    accDescr: Every disk-touching lane—cold index, watcher delta, get_file_content and get_symbol, code_execute and symforge q, and structural edits—routes through admit_disk_read, branching into Permitted bytes, in which detected secret values are shown as asterisks, versus Refused for paths outside the workspace and bytes that cannot be inspected.
 
     subgraph Callers["Every disk-touching lane"]
         L1["Cold index &\nwatcher deltas"]
@@ -228,15 +228,15 @@ flowchart LR
 
     GATE["admit_disk_read\nowns fetch + root confinement\n+ path & secret detector"]
 
-    PERM["Permitted bytes\nclean source or\ncredential identifier names"]
-    WITH["Withheld (MetadataOnly)\nzero secret bytes disclosed\nrule + line numbers in\n_meta symforge/withheld"]
+    PERM["Permitted bytes\ndetected secret values\nshown as *"]
+    WITH["Refused\npath outside the workspace\nor bytes that cannot be inspected"]
 
     L1 --> GATE
     L2 --> GATE
     L3 --> GATE
     L4 --> GATE
     GATE -- "Permit" --> PERM
-    GATE -- "Policy demotion" --> WITH
+    GATE -- "Refuse" --> WITH
 ```
 
 The gate **owns the fetch**. It classifies the exact buffer it just obtained and
@@ -248,12 +248,13 @@ the workspace root.
 
 It refuses on:
 
-- the current sensitive-path rule, before reading anything;
-- a recorded content demotion on the publication that produced the miss;
+- a file that a restored index could not check against the disk yet;
 - a path that escapes the root (absolute, `..`, or a symlink resolving outside);
 - bytes that exceed the scan limit or fail text decoding, refused before
-  content classification so the message stays honest;
-- a content-detector verdict on the bytes just read.
+  content classification so the message stays honest.
+
+A detected secret is not a reason to refuse: the file is answered with that
+value shown as `*`.
 
 "Withheld by policy" and "withheld unscanned" are separate messages because the
 recovery differs. A missing manifest entry is **not** authorization; the
@@ -272,9 +273,7 @@ That list fixed a real defect: eleven unrelated dispositions used to collapse
 into `UnsupportedLanguage`, so a secret-detector verdict on valid TypeScript
 surfaced as a wrong claim about the file's language, and an I/O error looked
 like a missing grammar. In aggregate catalog counts `PolicyWithheld` stays
-neutral, while file-targeted refusals disclose the rule class and 1-based line
-numbers in the text notice and `_meta["symforge/withheld"]` without ever
-exposing secret bytes. Withholding content and asserting a false language
+neutral. Withholding content and asserting a false language
 reason are not the same thing.
 
 ## Trust envelopes
@@ -298,7 +297,9 @@ comparison every code-navigation caller satisfied with a literal, which made the
 loud form unreachable on the lane agents navigate by. Now a `Verifying` or
 `Degraded` index always renders the full header.
 
-Truncation is never silent. `ask` reports route confidence (`exact`,
+Answers say when rows were cut. They do not yet say in every case that files or
+uses were left out, so also run a plain text search before you delete code that
+looks unused. `ask` reports route confidence (`exact`,
 `inferred`, or `fallback`), its rationale, and a next step, and lowers its own confidence on
 compound questions instead of returning a confident false negative.
 
@@ -313,7 +314,7 @@ without parsing prose. Keys are defined in
 | `symforge/result_status` | `outcome_class`: `found`, `not_found`, `ambiguous`, `invalid_request`, `empty_result`, or `internal_failure` |
 | `symforge/project_evidence` | Which project served the call: id, name, canonical root, index generation, index state, load source, file and symbol counts |
 | `symforge/repeat_notice` | Present only when the repeat-call notice fires. See Repeat-call notice on [[Runtime-Model]] |
-| `symforge/withheld` | Present when content admission withheld a file: rule class, 1-based line range, redacted shape, and finding IDs accepted by `secret_remediate` (never secret bytes) |
+| `symforge/withheld` | Present when a file was refused, for example because its contents could not be inspected. Detected secrets are not refused; `secret_findings` lists them with the IDs that `secret_remediate` accepts |
 
 Reads set the MCP error flag only for `invalid_request` and
 `internal_failure`; an empty or not-found read is a successful query. Mutations
@@ -347,10 +348,10 @@ sequenceDiagram
     S->>FS: tee snapshot under .symforge/tee/
     S->>FS: atomic write (temp, fsync, rename)
     S->>FS: re-read the persisted bytes
-    S->>S: re-classify content admission
-    alt bytes now withheld by policy
+    S->>S: look for secrets again
+    alt bytes cannot be admitted
         S->>I: evict path from the index
-    else admitted
+    else admitted, detected values masked
         S->>I: reparse, publish on-disk bytes
     end
     S-->>A: receipt: safety mode, source authority, wrote_to, indexed_path, rerouted
@@ -359,12 +360,14 @@ sequenceDiagram
 - **Validated before disk.** Unknown symbols, ambiguous selectors, and
   unsupported-language targets fail closed with an error naming the problem.
 - **Atomic.** The new bytes go to a unique temp file in the same directory, are
-  `fsync`ed, and renamed over the target. With `if_match`, the re-read and rename
-  run under a per-path lock and a concurrent change is refused, not overwritten.
+  `fsync`ed, and renamed over the target. `if_match` is meant to refuse an edit
+  that is based on outdated text. Up to 13.1.15 it does not do so when the edit
+  runs through the shared daemon, so read the symbol again right before you
+  apply an edit and keep one writer per file.
 - **Rebuilt from disk.** The index is rebuilt from the bytes that actually
   landed, never from the in-memory buffer, and those bytes are re-scanned. An
-  edit that introduces a credential evicts the file from the index instead of
-  publishing it; later reads fall through to the read gate, which refuses.
+  edit that introduces a detected secret is written as given, and later answers
+  show that value as `*`.
 - **Worktree routing** is opt-in per call. See
   Worktree-aware editing on [[Runtime-Model]].
 

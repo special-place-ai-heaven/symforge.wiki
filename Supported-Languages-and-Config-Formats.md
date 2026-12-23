@@ -102,12 +102,11 @@ decides what may be read, parsed, or disclosed:
   threshold is 4 MiB for programming languages.
 - Files with no supported grammar are admitted metadata-only with the reason
   `UnsupportedLanguage`; the path stays searchable.
-- Secret-bearing content fails closed to metadata-only under a versioned
-  detector and is withheld from responses. Source files that merely name
-  credential identifiers without secret values are admitted normally; when a
-  file is withheld, every tool names the triggered rule class and 1-based line
-  numbers in `_meta["symforge/withheld"]` and text notices (never secret bytes).
-  Dotenv files are subject to the same gate as any other file.
+- Files with detected secrets stay indexed and searchable. Answers show each
+  detected value as `*` of the same length and name its line and shape. In
+  dotenv and key files the values are masked too. The detector knows many forms
+  of secrets, not every form, so an answer without `*` is no proof that a file
+  holds no secret.
 
 Opt-in policies, both off by default: `SYMFORGE_EXCLUDE_UNTRACKED` and
 `SYMFORGE_INDEX_GENERATED_OUTPUT`. See [[Environment-Setup-Scripts]].

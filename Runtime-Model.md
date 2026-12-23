@@ -376,11 +376,11 @@ Workspace state lives under `.symforge/` in the project root:
 | `.symforge/stel-ledger.db` | Token-economics ledger used for calibration |
 | `.symforge/api-keys.db` | API keys for `symforge serve` |
 | `.symforge/analytics.db` | Never created by the 12.0.0 server; `symforge analytics` inspects one if it exists (see [Analytics](#analytics)) |
-| `.symforge/secret-dismissals.json` | Committed secret-dismissal records, bound to content digests (256 KiB cap) |
+| `.symforge/secret-dismissals.json` | Dismissed secret findings, bound to content digests (256 KiB cap). Meant to be committed, but Git leaves it out while the project's `.gitignore` excludes the whole folder with `/.symforge/`, a line that SymForge itself can add |
 | `.symforge-knowledge.toml` | Repo-root knowledge policy ledger, the only file `curate_knowledge` writes |
 
 Home-level state (the installed binary record, daemon metadata, sidecar files)
-lives under `SYMFORGE_HOME`, else `~/.symforge`. Nothing leaves the machine.
+lives under `SYMFORGE_HOME`, else `~/.symforge`. SymForge itself sends no code and no usage data anywhere. Its answers go to the AI program that asked, and that program may send them to its model provider. SymForge also asks npm for its newest version, for example with `symforge --version` and `symforge update`.
 
 ## Analytics
 

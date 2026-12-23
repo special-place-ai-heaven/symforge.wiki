@@ -44,7 +44,7 @@ Every response also carries MCP `_meta`:
 
 - `symforge/project_evidence`: `canonical_root`, `project_id`, `project_name`, `generation`, `index_state`, `index_files`, `index_symbols`, `load_source`. It lets a client verify which project and index generation answered.
 - `symforge/result_status` (tools that report it): `contract_version`, `outcome_class`, and for edits a `status` such as `dry_run_success`. `outcome_class` is one of `found`, `not_found`, `ambiguous`, `invalid_request`, `empty_result`, `internal_failure`. Prefer it to parsing the text when deciding whether a step succeeded.
-- `symforge/withheld`: present when content admission withheld a file; it carries the rule class (`rule_id`), 1-based `line_start` / `line_end`, redacted `shape`, and finding IDs that `secret_remediate` takes (never secret bytes).
+- `symforge/withheld`: present when a file was refused, for example because its contents could not be inspected. Detected secrets are not refused; `secret_findings` lists them.
 
 ## The tool surface
 
@@ -117,7 +117,7 @@ sequenceDiagram
     VM->>Core: find_references(name="check_token", kind="call")
     Core-->>VM: RefHit call sites filtered in VM loop
     VM->>Core: get_symbol(targets=top_3) via admit_disk_read
-    Core-->>VM: permitted SymbolBody slices (secrets withheld)
+    Core-->>VM: permitted SymbolBody slices (detected secrets masked)
     VM-->>Agent: single compact JSON payload in 1 turn
 ```
 
@@ -165,7 +165,7 @@ Every host function inside `code_execute` and `symforge code run` is **read-only
 - **Zero egress.** `monty` runs a pure-Rust Python 3.14 subset (`for`/`if`/`while`, comprehensions, `def`, slicing, `json`, `re`, `math`) with **no filesystem, network, environment, or subprocess access**. `open(...)` or `import os; os.listdir('.')` fails immediately with `PermissionError` / `ModuleNotFoundError`.
 - **Resource bounds (`CodeModeLimits`).** Default `10s` feed duration (hard ceiling `30s`), `64 MiB` heap memory (ceiling `256 MiB`), recursion depth `150` (ceiling `200`), `64` host calls (ceiling `256`), and `16,000` inline UTF-8 output characters (ceiling `256 Ki` chars).
 - **Spill-file truncation.** On the CLI and local stdio MCP (`allow_spill_files = true`), outputs exceeding `max_output_chars` truncate cleanly inline and write the full lossless JSON payload to a local temp file named in `spill_path` (with `truncated: true` and `total_bytes`). On shared HTTP `symforge serve`, `allow_spill_files` is `false` so remote calls never write temp files on the host.
-- **Admission and daemon routing.** Discovery functions never bump frecency. Every file or symbol read still passes through `admit_disk_read` and withholds secret-bearing files. When attached to the shared daemon, queries execute over `/v1/sessions/{id}/code-query`, preserving `ProjectEvidence` receipts on `_meta`; otherwise they fall back to a read-only local `LiveIndex`.
+- **Admission and daemon routing.** Discovery functions never bump frecency. Every file or symbol read still passes through `admit_disk_read`, and detected secret values are shown as `*`. When attached to the shared daemon, queries execute over `/v1/sessions/{id}/code-query`, preserving `ProjectEvidence` receipts on `_meta`; otherwise they fall back to a read-only local `LiveIndex`.
 
 ### Non-MCP CLI (`symforge code` and `symforge q`)
 
@@ -451,7 +451,7 @@ Plan before mutating: finds the symbol or file, counts references, and recommend
 
 ### `replace_symbol_body`
 
-Replace a symbol's entire definition; the index resolves the range, no prior read needed. Parameters: `path`*, `name`*, `new_body`*, `if_match` (optimistic-concurrency guard: the write is rejected if the file's bytes changed since the plan), `dry_run`, `idempotency_key`, `working_directory`, `kind`, `symbol_line`.
+Replace a symbol's entire definition; the index resolves the range, no prior read needed. Parameters: `path`*, `name`*, `new_body`*, `if_match` (guard against outdated text; up to 13.1.15 it is not checked when the edit runs through the shared daemon), `dry_run`, `idempotency_key`, `working_directory`, `kind`, `symbol_line`.
 
 ```json
 { "path": "src/auth.rs", "name": "rotate", "new_body": "pub fn rotate() -> u32 {\n    check_token(\"x\")\n}", "dry_run": true }
@@ -507,7 +507,7 @@ Rename a symbol and update confident references project-wide; uncertain matches 
 
 ### `symforge_edit`
 
-Single-symbol edit facade: previews by default, commits with `apply: true`. The response names the chosen legacy tool, route confidence, and an economics line, then the usual edit envelope. Parameters: `path`*, `symbol`, `op` (`replace` | `insert_before` | `insert_after` | `edit_within`; insert and edit_within use `symbol` as anchor or scope), `body` (the FULL new item for `replace`, flush-left), `old_text` / `new_text` / `replace_all` (for `edit_within`), `apply` (boolean; omitted or false previews), `if_match` (on apply, must equal the current indexed symbol body exactly), `idempotency_key`, `intent` (`edit`). `project` and `working_directory` are also accepted but left out of the advertised schema to keep the compact surface small; `working_directory` is forwarded to the edit it routes to.
+Single-symbol edit facade: previews by default, commits with `apply: true`. The response names the chosen legacy tool, route confidence, and an economics line, then the usual edit envelope. Parameters: `path`*, `symbol`, `op` (`replace` | `insert_before` | `insert_after` | `edit_within`; insert and edit_within use `symbol` as anchor or scope), `body` (the FULL new item for `replace`, flush-left), `old_text` / `new_text` / `replace_all` (for `edit_within`), `apply` (boolean; omitted or false previews), `if_match` (the current text of the symbol, as a guard against outdated edits; up to 13.1.15 it is not checked when the edit runs through the shared daemon), `idempotency_key`, `intent` (`edit`). `project` and `working_directory` are also accepted but left out of the advertised schema to keep the compact surface small; `working_directory` is forwarded to the edit it routes to.
 
 ```json
 { "path": "src/auth.rs", "symbol": "rotate", "op": "replace", "body": "pub fn rotate() -> u32 {\n    check_token(\"x\")\n}", "apply": true }
@@ -515,7 +515,7 @@ Single-symbol edit facade: previews by default, commits with `apply: true`. The 
 
 ### `secret_remediate`
 
-Preview or apply remediation of a secret that content admission withheld. Never returns secret bytes. Parameters: `action`* (`externalize` | `encrypt` | `dismiss`), `finding_ids`* (non-empty array from `_meta["symforge/withheld"]`), `scope`* (one path, a list of paths, or the string `"repo"`), `preview` (boolean, default `true`; `false` applies and needs write permission), `idempotency_key`.
+Preview or apply remediation of a secret that SymForge detected. The answer does not show the detected value. Parameters: `action`* (`externalize` | `encrypt` | `dismiss`), `finding_ids`* (non-empty array of the `id` values that `secret_findings` lists), `scope`* (one path, a list of paths, or the string `"repo"`), `preview` (boolean, default `true`; `false` applies and needs write permission), `idempotency_key`.
 
 ```json
 { "action": "externalize", "finding_ids": ["<finding-id>"], "scope": "config/app.env", "preview": true }
@@ -525,7 +525,7 @@ Preview or apply remediation of a secret that content admission withheld. Never 
 
 ### `index_folder`
 
-Open or refresh a directory and make it the active project for this connection. Parameters: `path`* (absolute or relative), `add` (boolean; open without switching; multi-project needs the daemon, and stdio or embed refuses `add: true`), `allow_protected_root` (per-request authority to index the exact protected root in read/index-only mode; never inherited by automatic discovery), `idempotency_key`.
+Open or refresh a directory and make it the active project for this connection. Parameters: `path`* (absolute or relative), `add` (boolean; open without switching; multi-project needs the daemon, and stdio or embed refuses `add: true`), `allow_protected_root` (accepted for compatibility, grants nothing; a protected folder is opened with `SYMFORGE_ALLOW_PROTECTED_ROOT`, see [[Environment-Setup-Scripts]]), `idempotency_key`.
 
 ```json
 { "path": "C:/work/other-repo", "add": true }
@@ -638,7 +638,7 @@ Co-change ranking mines git history and is computed lazily on first request (`SY
 - Symbol-addressed range resolution, doc-comment aware, with automatic indentation where supported.
 - **Tee snapshots.** The pre-write file is preserved under `.symforge/tee/` before an edit lands. Retention is 200 snapshots and 7 days by default (`SYMFORGE_TEE_MAX_COUNT`, `SYMFORGE_TEE_MAX_AGE_DAYS`; `0` disables that pruning).
 - **Atomic writes** where the receipt says `atomic write + reindex`.
-- **Reindex from disk.** After the write the index is rebuilt from the bytes that landed on disk, never from the in-memory buffer, and those bytes are re-scanned by content admission, so an edit that introduces a credential is withheld rather than silently published.
+- **Reindex from disk.** After the write the index is rebuilt from the bytes that landed on disk, never from the in-memory buffer, and those bytes are re-scanned by content admission, so later answers show a detected secret that an edit brought in as `*`.
 - **Idempotency.** An optional `idempotency_key` replays the stored result for the same canonical request and conflicts deterministically for a different one.
 - **Result status** metadata (`symforge/result_status`, for example `dry_run_success`) where the tool reports it.
 - **`edit_plan` does not guess.** A path-shaped target that does not exist, or exists only as metadata, is reported as such rather than degrading into fuzzy symbol matching.

@@ -104,7 +104,7 @@ flowchart LR
 
     subgraph Engine["Shared SymForge 12.0.0 core"]
         IDX["LiveIndex via ArcSwap\nlock-free concurrent reads\nformat-11 snapshot"]
-        GATE["admit_disk_read\none raw-read gate\nsecrets withheld"]
+        GATE["admit_disk_read\none raw-read gate\ndetected secrets masked"]
         EDIT["Structural edit core\ntee backup + atomic write\nre-parsed from disk"]
     end
 
@@ -129,14 +129,16 @@ flowchart LR
 | **Structural editing** | Replace, insert, delete, batch-edit, and rename by indexed structure, with a pre-write snapshot and a receipt naming exactly what was written where |
 | **Snapshot warm start** | A current-format snapshot can skip the parse phase; a snapshot from 10.x (format 7) is an untrusted seed: it never confers authority, a copy goes under `.symforge/v11/`, and the first snapshot write moves the original into `.symforge/quarantine/` |
 | **Preventive index lifecycle** | One bad observation cannot publish mixed or false-current state. Candidates promote only when complete; queries run under a strict lease; answers that are not current say so |
-| **Content admission** | One gate decides what may be read, parsed, or disclosed; secret-bearing files fail closed to metadata-only under a versioned detector |
+| **Content admission** | One gate decides what may be read, parsed, or disclosed; detected secret values are shown as `*`. The detector knows many forms, but not every one |
 | **Local daemon and HTTP serve** | Share one index across sessions, or run an operator server with a dashboard at `/admin` |
 | **Embeddable engine** | The indexing, search, parsing, and editing engine compiles without the server, behind a semver-stable facade plus a versioned MCP-parity namespace |
 
 Local state lives under `.symforge/` in the workspace: the index snapshot and its
 quarantine directory, pre-write `tee/` copies, idempotency records, and the
 optional frecency and coupling databases. The 12.0.0 server records no
-analytics and creates no `analytics.db`. Nothing leaves the machine.
+analytics and creates no `analytics.db`. SymForge itself sends no code and no usage data anywhere. Its answers go to the AI program that asked, and that program may send them to its model provider. SymForge also asks npm for its newest version, for example with `symforge --version` and `symforge update`.
+
+**Keep `.symforge/` private.** The local snapshot `index.bin` and the `tee/` copies hold the real contents of your files, detected secrets included. SymForge writes an ignore file into the folder so that Git leaves them out; do not share or back up the folder where others can read it.
 
 ## README and wiki
 

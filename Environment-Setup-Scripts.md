@@ -7,7 +7,9 @@
 > in a shell profile. Every variable below was checked against the source of the
 > 12.0.0 release; the last column names the file that reads it.
 
-SymForge is local-first. Nothing leaves the machine.
+SymForge is local-first. SymForge itself sends no code and no usage data anywhere. Its answers go to the AI program that asked, and that program may send them to its model provider. SymForge also asks npm for its newest version, for example with `symforge --version` and `symforge update`.
+
+**Keep `.symforge/` private.** The local snapshot `index.bin` and the `tee/` copies hold the real contents of your files, detected secrets included. SymForge writes an ignore file into the folder so that Git leaves them out; do not share or back up the folder where others can read it.
 
 ## Where state lives
 
@@ -29,6 +31,20 @@ process-local coordination instead of a relative `.symforge` path.
 
 Boolean variables accept `1`, `true`, `yes`, `on` (case-insensitive) unless the
 Effect column says otherwise.
+
+
+### More settings
+
+| Variable | Default | Effect | Read in |
+|---|---|---|---|
+| `SYMFORGE_ALLOW_PROTECTED_ROOT` | off | Exactly `1` lets `index_folder` open a protected folder, such as a system or home folder, when it is named on purpose. The tool field `allow_protected_root` does not do this | `src/protocol/tools.rs` |
+| `SYMFORGE_PROTECTED_ROOT_ALLOWLIST` | unset (every protected folder) | Limits the setting above to the listed folders. Written like `PATH`, exact folders only, no subfolders | `src/protocol/tools.rs` |
+| `SYMFORGE_PROJECT_IDLE_GRACE_SECS` | `900` | Seconds a project stays loaded in the shared daemon after its last session closed. Lower values free memory sooner, minimum 60 | `src/daemon.rs` |
+| `SYMFORGE_SIDECAR_ALLOW_NON_LOOPBACK` | off | Needed before the local server for hooks accepts another address than this computer in `SYMFORGE_SIDECAR_BIND`. Also needs `SYMFORGE_SIDECAR_TOKEN` | `src/sidecar/server.rs` |
+| `SYMFORGE_SIDECAR_TOKEN` | unset | Password that callers must send to that server when it listens on another address. Without it the start is refused. Treat it as a secret | `src/sidecar/server.rs` |
+| `SYMFORGE_SECRET_DISMISS_APPROVED` | unset | Exactly `1` in the environment of the server allows `secret_remediate` to mark a finding as no secret. An AI program cannot set it through a tool. Set it only for that step | `src/protocol/secret_remediate.rs` |
+| `SYMFORGE_CODE_OUTPUT` | compact text | `json` makes `code_execute` answer in JSON. `symforge init` sets it for Oh My Pi, which cuts the compact text | `src/protocol/code_mode_tools.rs` |
+| `SYMFORGE_NO_SHADOW_WARN` | unset | Any value turns off the start warning about a second `symforge` install on `PATH` | `npm/bin/launcher.js` |
 
 ### Runtime and daemon
 
