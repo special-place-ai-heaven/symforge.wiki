@@ -58,6 +58,7 @@ Source: [`docs/reviews/2026-11-09-product-audit/AUDIT.md`](https://github.com/sp
     <img alt="SymForge 2026-11-09 Paired Benchmark Breakdown" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-benchmark-audit-dark.svg" width="100%">
   </picture>
 </p>
+
 - **Design.** 36 paired read-only runs on the SymForge repository itself (1,604 indexed files): six tasks, two repetitions per arm on Sonnet and one on Haiku. Arm A used native `Read`/`Grep`/`Glob` only; Arm B used SymForge's 40-tool MCP surface only.
 - **Fixed schema overhead.** The 40-tool `tools/list` payload measured **69,295 B (~17,300 tokens at bytes/4)**, 83% of it parameter schema. After schema slimming (#857) and V12's surface split, 12.0.0 measures **66,181 B (~16.5k tokens)** on `full`, **28.2 KB** on `core`, **4.55 KB** on `compact`, **3,980 B (~995 tokens, -94.0% vs `full`)** on `SYMFORGE_SURFACE=code`, and **0 MCP schema bytes** on the `cli_skill` shell lane (`symforge code` / `symforge q`).
 - **Where SymForge won.** Caller and reference tracing (`find_references`) and named symbol lookup (`get_symbol`, `search_symbols`) retrieved **39 to 76% less content** and needed **up to 4x fewer tool calls** (on Sonnet T2 caller tracing: 2.0 calls and 3,972 chars vs 8.5 calls and 16,636 chars).

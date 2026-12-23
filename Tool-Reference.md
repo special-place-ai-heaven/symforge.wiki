@@ -65,6 +65,7 @@ SymForge registers **43 tools** as of 12.0.0 (`33` in `tools.rs`, `7` in `edit_t
     <img alt="SymForge Upfront Schema Cost by Surface Profile" src="https://raw.githubusercontent.com/wiki/special-place-ai-heaven/symforge/images/symforge-surface-scale-dark.svg" width="100%">
   </picture>
 </p>
+
 ```mermaid
 %%{init: {"flowchart": {"htmlLabels": false, "wrappingWidth": 280}}}%%
 flowchart TD
